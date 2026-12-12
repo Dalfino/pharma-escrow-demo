@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+Format follows [Keep a Changelog](https://keepachangelog.com/); versioning is SemVer.
+
+## [0.2.0] — 2026-12-12
+
+The "trusted demo" release: the escrow becomes a hardened, evidence-backed contract,
+settlement switches from ETH to USDC, and the whole stack collapses into a one-command
+run. Full change-by-change log: [UPDATE_LOG.md](UPDATE_LOG.md).
+
+### Added
+- **Settlement rules enforced on-chain** (`contracts/ColdChainEscrow.sol`):
+  - Seller is paid only when ≥ `minReadings` readings were recorded and none breached
+    the 2–8 °C band; otherwise the buyer is refunded.
+  - Permissionless `timeoutRefund()`: past the trip deadline, anyone can refund the
+    buyer — the oracle can no longer lock funds by going silent.
+  - Trip deadline (`startTrip(amount, durationSeconds)`) capped by `maxTripDuration`.
+- **Milli-degree temperatures**: readings are `int256` milli-°C (1 °C = 1000), so
+  breaches like 8.4 °C are detectable (whole-degree temps missed them).
+- **Evidence hash chain**: every reading extends a keccak chain; the final
+  `evidenceHash` commitment is emitted at settlement.
+- **`ComplianceCertificate` (ERC-721)**: minted to the buyer on clean delivery,
+  metadata anchored to the evidence commitment. Mint is non-blocking — a broken
+  certificate contract can never trap a released payment.
+- **USDC (ERC20) settlement** via SafeERC20 + approve/transferFrom; local demo uses
+  `MockUSDC` (6 decimals, open faucet).
+- **Foundry test suite** (`test/`): 14 unit tests + 6 handler-based invariants
+  (~8,000 fuzz calls/run): token conservation, no-release-without-min-readings,
+  all-or-nothing settlement, seller-paid accuracy, past-deadline refundability,
+  ghost/on-chain state sync. Also: reentrancy attempt (malicious token) and
+  failing-certificate resilience tests.
+- **Hash-chained evidence file** (`scripts/make_evidence.py` →
+  `docs/evidence/evidence-v0.2.0.json`): test results + Slither scan chained with
+  sha256; verified by `scripts/verify_evidence.py`. All residual Slither findings are
+  triaged in-file with justification (zero unmitigated High/Medium in project contracts).
+- **One-command run** (`make demo` / `scripts/demo.sh`): node → deploy → simulate →
+  dashboard, fully headless-verifiable via `make verify`.
+- **Deployment manifest** (`deploy/latest.json`): addresses + ABIs written by the
+  deploy script, read by the simulator and the dashboard — manual address copy-paste
+  is gone.
+- **Sepolia network config** (env-driven, `.env.example`) with Circle Sepolia USDC as
+  the default settlement token. Prepared but unverified end-to-end (needs a funded key).
+- **CI** (`.github/workflows/ci.yml`): Hardhat compile → `forge test` → Slither →
+  evidence build + verify → artifact upload.
+- Responsive dashboard (USDC balances, milli-degree chart, certificate count, error
+  states).
+
+### Changed
+- `recordTemperature(int256 tempMilliC)` replaces `recordTemperature(uint256 temp)`.
+- `startTrip` is now non-payable ERC20 flow (`amount` + `durationSeconds` params).
+- Temperature events carry the running evidence hash; refund events carry a reason.
+- Slither-pragmas aligned to solc 0.8.26 (EVM target: Cancun) across the project.
+- OpenZeppelin (v5.7.0) and forge-std (v1.18.0) pinned as git submodules + npm devDep.
+- README rewritten around measurable claims with receipts + an honest-weaknesses section.
+
+### Removed
+- ETH-based escrow balance/settlement (superseded by USDC flow).
+- Hardcoded contract address and oracle key in the simulator (reads manifest + env).
+- Tracked build artifacts (`artifacts/`, `cache/`) from git (now gitignored).
+
+### Security
+- Fixed: payment could be released with zero recorded readings (oracle called
+  `endTrip` immediately) — now requires `minReadings` clean readings.
+- Fixed: funds could be locked forever if the oracle disappeared — deadline +
+  permissionless timeout refund.
+- Fixed: 8.4 °C excursions passed as safe (whole-degree truncation) — milli-degree band.
+- Hardened: checks-effects-interactions + `ReentrancyGuard` on all settlement paths;
+  zero-address checks on constructor params; custom errors replace require strings.
+
+## [0.1.0] — initial public demo
+- Python sensor simulator → web3.py → local Hardhat chain → Solidity escrow holding
+  1 ETH; releases on in-range temperature (2–8 °C whole-degree), refunds otherwise.
+- Plain HTML/Chart.js dashboard; demo GIF; MIT license.

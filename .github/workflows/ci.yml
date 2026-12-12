@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install node deps
+        run: npm ci --no-audit --no-fund
+
+      - name: Compile (Hardhat)
+        run: npx hardhat compile
+
+      - name: Install Foundry
+        uses: foundry-rs/foundry-toolchain@v1
+
+      - name: Unit + invariant tests
+        run: forge test -vvv
+
+      - name: Install Slither
+        run: pip install slither-analyzer
+
+      - name: Static analysis (Slither)
+        run: slither . --compile-force-framework Foundry
+
+      - name: Build + verify hash-chained evidence file
+        run: |
+          python3 scripts/make_evidence.py
+          python3 scripts/verify_evidence.py
+
+      - name: Upload evidence artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: evidence
+          path: docs/evidence/

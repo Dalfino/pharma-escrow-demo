@@ -1,16 +1,23 @@
 {
   "name": "pharma-escrow-demo",
-  "version": "1.0.0",
-  "description": "",
+  "version": "0.2.0",
+  "description": "Cold-chain pharma micro-escrow: USDC-settled, evidence-hashed, fuzz-proven IoT escrow",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "node": "hardhat node",
+    "compile": "hardhat compile",
+    "test": "forge test",
+    "demo": "bash scripts/demo.sh --keep",
+    "verify": "bash scripts/demo.sh",
+    "evidence": "python3 scripts/make_evidence.py && python3 scripts/verify_evidence.py"
   },
   "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "author": "Dalfino (Aminurhakim)",
+  "license": "MIT",
   "devDependencies": {
     "@nomiclabs/hardhat-ethers": "^2.2.3",
+    "@openzeppelin/contracts": "^5.7.0",
+    "dotenv": "^18.0.10",
     "ethers": "^5.7.2",
     "hardhat": "^2.22.19"
   }

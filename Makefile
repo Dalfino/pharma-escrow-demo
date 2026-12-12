@@ -1,0 +1,24 @@
+.PHONY: demo verify test evidence clean node
+
+## One-command demo: node + deploy + simulate + dashboard (Ctrl+C to stop)
+demo:
+	bash scripts/demo.sh --keep
+
+## Headless end-to-end verification run (CI-friendly): exits when done
+verify:
+	bash scripts/demo.sh
+
+## Foundry unit + invariant tests
+test:
+	forge test
+
+## Regenerate + verify the hash-chained evidence file
+evidence:
+	python3 scripts/make_evidence.py && python3 scripts/verify_evidence.py
+
+node:
+	npx hardhat node
+
+clean:
+	forge clean
+	rm -rf out cache artifacts deploy/latest.json

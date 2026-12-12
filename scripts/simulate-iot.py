@@ -1,95 +1,122 @@
+#!/usr/bin/env python3
+"""IoT temperature simulator (oracle) for the ColdChainEscrow demo.
+
+Reads the deployment manifest at deploy/latest.json (written by scripts/deploy.js)
+— no copy-pasting contract addresses. Settles in USDC (6 decimals), records
+temperatures in milli-degrees Celsius (1 degC = 1000), and demonstrates the
+settlement rules end to end: approve -> fund -> readings -> end trip.
+
+Environment overrides (all optional):
+  DEMO_READINGS    number of readings (default 10)
+  DEMO_INTERVAL    seconds between readings (default 3)
+  DEMO_BREACH      1 = inject an out-of-band reading (default, shows refund)
+                   0 = all readings in band (shows release + certificate mint)
+  ORACLE_PRIVATE_KEY  oracle signer key; defaults to the well-known Hardhat
+                      account #2 key (LOCAL DEMO ONLY — set a real key for testnets)
+"""
+
 import json
-import time
+import os
 import random
+import time
+from pathlib import Path
+
 from web3 import Web3
 
-# ---------- CONFIG ----------
-CONTRACT_ADDRESS = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
-HARDHAT_NODE_URL = "http://127.0.0.1:8545"
+ROOT = Path(__file__).resolve().parent.parent
+MANIFEST_PATH = ROOT / "deploy" / "latest.json"
 
-# Hardhat default account #2 (oracle) private key
-ORACLE_PRIVATE_KEY = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
+DEMO_READINGS = int(os.environ.get("DEMO_READINGS", "10"))
+DEMO_INTERVAL = float(os.environ.get("DEMO_INTERVAL", "3"))
+DEMO_BREACH = os.environ.get("DEMO_BREACH", "1") == "1"
+TRIP_AMOUNT = 1000 * 10**6  # 1,000 USDC (6 decimals)
+TRIP_DURATION = 3600        # seconds
+DEGREE = 1000               # 1 degC in milli-degrees
 
-# ---------- SETUP ----------
-w3 = Web3(Web3.HTTPProvider(HARDHAT_NODE_URL))
-assert w3.is_connected(), "Cannot connect to Hardhat node"
+# Hardhat default account #2 — publicly known dev key, local node only.
+FALLBACK_LOCAL_KEY = "0x5de4111afa1a4b94908f83103eb1f1706367c2e68ca870fc3fb9a804cdab365a"
 
-# Load ABI from compiled contract artifact
-import os
-artifact_path = os.path.join(
-    os.path.dirname(__file__),
-    "..",
-    "artifacts",
-    "contracts",
-    "ColdChainEscrow.sol",
-    "ColdChainEscrow.json"
-)
-with open(artifact_path) as f:
-    contract_json = json.load(f)
-abi = contract_json["abi"]
+if not MANIFEST_PATH.exists():
+    raise SystemExit("deploy/latest.json not found — run `make demo` or scripts/deploy.js first.")
+manifest = json.loads(MANIFEST_PATH.read_text())
 
-contract = w3.eth.contract(address=CONTRACT_ADDRESS, abi=abi)
+RPC_URL = os.environ.get("RPC_URL", "http://127.0.0.1:8545")
+w3 = Web3(Web3.HTTPProvider(RPC_URL))
+assert w3.is_connected(), f"Cannot connect to node at {RPC_URL}"
 
-# Oracle account
-oracle_account = w3.eth.account.from_key(ORACLE_PRIVATE_KEY)
+escrow = w3.eth.contract(address=manifest["contracts"]["escrow"]["address"], abi=manifest["contracts"]["escrow"]["abi"])
+token = w3.eth.contract(address=manifest["contracts"]["token"]["address"], abi=manifest["contracts"]["token"]["abi"])
 
-# Hardhat default accounts (pre-funded)
-buyer = w3.eth.accounts[0]
-seller = w3.eth.accounts[1]
+oracle_key = os.environ.get("ORACLE_PRIVATE_KEY", FALLBACK_LOCAL_KEY)
+oracle_account = w3.eth.account.from_key(oracle_key)
 
-print("Oracle address:", oracle_account.address)
-print("Buyer address:", buyer)
-print("Seller address:", seller)
+buyer = w3.eth.accounts[0]  # unlocked on the local Hardhat node
+print(f"Network: {manifest['network']} (chain {manifest['chainId']})")
+print(f"Escrow:  {manifest['contracts']['escrow']['address']}")
+print(f"Oracle:  {oracle_account.address}")
+print(f"Buyer:   {buyer}")
 
-# ---------- START TRIP ----------
-tx_hash = contract.functions.startTrip().transact({
-    'from': buyer,
-    'value': w3.to_wei(1, 'ether')
-})
-receipt = w3.eth.wait_for_transaction_receipt(tx_hash)
-print("Trip started. Tx hash:", receipt.transactionHash.hex())
 
-# ---------- SIMULATE 10 TEMP READINGS ----------
-print("\nSimulating temperature readings...")
-for i in range(10):
-    # Introduce a breach at reading 7 (index 6)
-    if i == 6:
-        temp = random.choice([0, 1, 9, 10])  # out of safe range 2-8
-    else:
-        temp = random.randint(2, 8)
-
-    # Build and send transaction from oracle
-    nonce = w3.eth.get_transaction_count(oracle_account.address)
-    tx = contract.functions.recordTemperature(temp).build_transaction({
-        'from': oracle_account.address,
-        'nonce': nonce,
-        'gas': 200000,
-        'gasPrice': w3.to_wei('20', 'gwei')
+def send_as_oracle(build_fn):
+    tx = build_fn().build_transaction({
+        "from": oracle_account.address,
+        "nonce": w3.eth.get_transaction_count(oracle_account.address),
+        "gas": 400_000,
+        "gasPrice": w3.to_wei("20", "gwei"),
     })
-    signed = w3.eth.account.sign_transaction(tx, ORACLE_PRIVATE_KEY)
+    signed = oracle_account.sign_transaction(tx)
     tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-    w3.eth.wait_for_transaction_receipt(tx_hash)
-    print(f"  Recorded temp: {temp}°C")
-    time.sleep(3)   # simulate real-time intervals
+    return w3.eth.wait_for_transaction_receipt(tx_hash)
 
-# ---------- END TRIP ----------
-print("\nEnding trip...")
-nonce = w3.eth.get_transaction_count(oracle_account.address)
-tx = contract.functions.endTrip().build_transaction({
-    'from': oracle_account.address,
-    'nonce': nonce,
-    'gas': 200000,
-    'gasPrice': w3.to_wei('20', 'gwei')
-})
-signed = w3.eth.account.sign_transaction(tx, ORACLE_PRIVATE_KEY)
-tx_hash = w3.eth.send_raw_transaction(signed.raw_transaction)
-w3.eth.wait_for_transaction_receipt(tx_hash)
 
-# Check final state
-state = contract.functions.state().call()
-if state == 2:  # Completed
-    if contract.functions.tempBreached().call():
-        print("Result: Temperature breach detected → Payment REFUNDED to buyer.")
+def send_as_buyer(build_fn):
+    """Unlocked-account call (the Hardhat node auto-signs for its accounts)."""
+    tx = build_fn().build_transaction({
+        "from": buyer,
+        "nonce": w3.eth.get_transaction_count(buyer),
+        "gas": 200_000,
+        "gasPrice": w3.to_wei("20", "gwei"),
+    })
+    tx_hash = w3.eth.send_transaction(tx)
+    return w3.eth.wait_for_transaction_receipt(tx_hash)
+
+
+# ---------- 1. buyer funds the escrow ----------
+print(f"\nApproving {TRIP_AMOUNT / 1e6:.0f} USDC and starting trip (buyer)...")
+send_as_buyer(lambda: token.functions.approve(escrow.address, TRIP_AMOUNT))
+receipt = send_as_buyer(lambda: escrow.functions.startTrip(TRIP_AMOUNT, TRIP_DURATION))
+print(f"Trip started (funded {TRIP_AMOUNT / 1e6:.0f} USDC). Tx: {receipt.transactionHash.hex()}")
+
+# ---------- 2. sensor readings ----------
+print(f"\nRecording {DEMO_READINGS} readings ({DEMO_INTERVAL}s apart)...")
+for i in range(DEMO_READINGS):
+    if i == 6:
+        # precision demo: 8.4 degC — undetectable with whole-degree temps, breach here
+        temp = 8_400 if DEMO_BREACH else 8_000
     else:
-        print("Result: All temps safe → Payment RELEASED to seller.")
+        temp = random.randint(2 * DEGREE, 8 * DEGREE)  # 2.000-8.000 degC
+    receipt = send_as_oracle(lambda: escrow.functions.recordTemperature(temp))
+    safe = 2 * DEGREE <= temp <= 8 * DEGREE
+    print(f"  reading {i + 1:2d}: {temp / DEGREE:.3f} degC  {'OK' if safe else 'BREACH'}")
+    if i < DEMO_READINGS - 1:
+        time.sleep(DEMO_INTERVAL)
+
+# ---------- 3. end trip ----------
+print("\nEnding trip...")
+send_as_oracle(lambda: escrow.functions.endTrip())
+
+if escrow.functions.tempBreached().call():
+    print("Result: temperature breach -> 1,000 USDC REFUNDED to buyer.")
+elif escrow.functions.timedOut().call():
+    print("Result: oracle timeout -> 1,000 USDC REFUNDED to buyer.")
+else:
+    print("Result: all readings in band -> 1,000 USDC RELEASED to seller.")
+    print(f"Evidence commitment: {escrow.functions.evidenceHash().call().hex()}")
+    cert = w3.eth.contract(
+        address=manifest["contracts"]["certificate"]["address"],
+        abi=manifest["contracts"]["certificate"]["abi"],
+    )
+    if cert.functions.totalMinted().call() > 0:
+        print("Compliance certificate NFT minted to buyer (tokenId 0).")
+
 print("Done.")

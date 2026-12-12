@@ -39,7 +39,7 @@ the contract in invariants — fuzzing a broken spec would only prove a broken s
 4. **`contracts/mocks/MockUSDC.sol` added** (6-decimals ERC20, open faucet) for the
    local demo; Sepolia uses Circle's testnet USDC via `TOKEN_ADDRESS`.
 
-5. **`test/` Foundry suite added** — 14 unit tests + 6 invariants:
+5. **`test/` Foundry suite added** — 15 unit tests + 6 invariants:
    - happy-path release, breach refund, boundary temps (1999/2000/8000/8001 milli-°C),
      access control (buyer/oracle only), insufficient-readings revert, deadline
      revert + permissionless timeout, evidence-chain correctness,
@@ -51,7 +51,7 @@ the contract in invariants — fuzzing a broken spec would only prove a broken s
      I6 ghost/on-chain sync.
    - During development the fuzzer caught a *ghost-accounting bug* (settlement count
      not reset across `rollover()` generations) — fixed in the handler, not the
-     contract. Final: 16/16 pass.
+     contract. Final: 21/21 pass.
 
 6. **Slither run + triage**: 4 missing-zero-check lows fixed with explicit checks;
    remaining project findings (timestamp semantics in `timeoutRefund`, `address(0)`

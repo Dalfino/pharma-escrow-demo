@@ -1,30 +1,33 @@
 {
   "schema": "escrow-evidence/1",
-  "version": "v0.2.0",
-  "head": "784f598286abcea94b0574cff183dfd650b69873af90379357cd973a4ba248e1",
+  "version": "v0.2.1",
+  "head": "4797797b47c3ffffea13901c03b52b93f7401fd7ea82059a9d837ee77a55763a",
   "entries": [
     {
       "type": "provenance",
-      "repo_commit": "c04395645a723de68b16f3f1098bca89b24ed39f",
-      "solc": "error: unrecognized subcommand 'solc'",
+      "repo_commit": "170eecaea7266d18b6c57a65a2bb8936e397cb8f",
+      "forge": "forge Version: 1.6.0-nightly",
+      "solc": "0.8.26",
       "slither": "0.11.6",
       "node": "v24.23.0",
-      "generated_utc": "2026-12-12T11:46:19+00:00"
+      "generated_utc": "2026-12-12T11:57:37+00:00"
     },
     {
       "type": "test-suite",
       "tool": "forge test (unit + invariant suite)",
       "command": "forge test",
       "exit_code": 0,
-      "tests_passed": 16,
+      "tests_passed": 21,
       "tests_failed": 0,
-      "claim": "All settlement rules hold: 14 unit tests + 6 invariants pass, including no-release-without-min-readings, all-or-nothing settlement, token conservation, permissionless timeout refund, and ghost/on-chain state sync."
+      "unit_tests": 15,
+      "invariant_tests": 6,
+      "claim": "All settlement rules hold: 15 unit tests and 6 invariants pass (21 total), including no-release-without-min-readings, all-or-nothing settlement, token conservation, permissionless timeout refund, and ghost/on-chain state sync."
     },
     {
       "type": "static-analysis",
       "tool": "slither",
-      "command": "slither . --json",
-      "exit_code": 255,
+      "command": "slither . --json --compile-force-framework Foundry --filter-paths lib/ --fail-high",
+      "exit_code": 0,
       "findings_total": {
         "High": 1,
         "Medium": 9,
@@ -65,6 +68,12 @@
           "location": "contracts/*.sol",
           "decision": "accepted",
           "justification": "Pragmas are pinned consistently to ^0.8.26 across project contracts."
+        },
+        {
+          "check": "reentrancy-events (Low)",
+          "location": "contracts/ComplianceCertificate.sol :: mintCertificate",
+          "decision": "accepted",
+          "justification": "The CertificateMinted event is emitted after the external ERC-721 mint returns. mintCertificate is only callable by the escrow (sole minter) inside endTrip's nonReentrant context, holds no state after the event, and the mint is wrapped in try/catch so a failure cannot trap the payment."
         }
       ],
       "claim": "Zero unmitigated High/Medium findings in project contracts. The single High finding is the documented Slither false positive in OpenZeppelin Math.mulDiv."
@@ -72,9 +81,9 @@
   ],
   "chain": [
     "e1c6f46f1ead77c0049451c817181b09b903982a917736acde2105c183b05adf",
-    "7c7f6f1d2eebe7cf41f3680ed560142b78f6340132933f4b18c33b97b2bc9283",
-    "1438ca604e01db8f392d1dedef53e2850d274ca8594ccd6dbf0c49c05aaac2e5",
-    "784f598286abcea94b0574cff183dfd650b69873af90379357cd973a4ba248e1"
+    "58b64f99977c0de8da6e063a08ee9fcc0cc91d64766fab4043ffc8c01b2b5cc2",
+    "a1193870cd8ff18be26308ad5a513e38895046f72e158b0a99cfda7a08ed3b30",
+    "4797797b47c3ffffea13901c03b52b93f7401fd7ea82059a9d837ee77a55763a"
   ],
   "note": "chain[i] = sha256(chain[i-1] + sha256(canonical_json(entry_i))). Verify with scripts/verify_evidence.py."
 }

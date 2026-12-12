@@ -1,6 +1,6 @@
 {
   "name": "pharma-escrow-demo",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Cold-chain pharma micro-escrow: USDC-settled, evidence-hashed, fuzz-proven IoT escrow",
   "main": "index.js",
   "scripts": {

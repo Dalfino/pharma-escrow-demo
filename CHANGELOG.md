@@ -3,6 +3,31 @@
 All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versioning is SemVer.
 
+## [0.2.1] — 2026-12-12
+
+Receipts-correction patch: every number in the repo now matches a locally
+re-verified run (forge 1.6.0 nightly, solc 0.8.26, slither gate green).
+
+### Fixed
+- **Test counts corrected everywhere** (README, CHANGELOG, UPDATE_LOG, evidence
+  file): the suite is **15 unit tests + 6 invariants = 21 total**, previously
+  reported as "14 + 6" / "16 tests" / "16/16" — `make_evidence.py` was parsing
+  the first per-suite summary line instead of the run total.
+- **Evidence provenance fixed**: `forge solc --version` is not a subcommand, so
+  the error string was being recorded as the solc version. Now read from the
+  resolved `forge config --json`, and the pinned commit reflects the actual HEAD.
+- **Slither gate made real**: Slither exits 255 whenever *any* finding exists,
+  so the CI step failed regardless of severity. CI and the evidence pipeline now
+  run `--filter-paths "lib/" --fail-high` (nonzero exit only for High findings in
+  project code), and the `reentrancy-events` (Low) finding in
+  `ComplianceCertificate.mintCertificate` is documented as accepted with
+  justification (6 accepted findings total, in-file).
+- `verify_evidence.py` now verifies the newest `docs/evidence/evidence-v*.json`
+  when called without arguments — the hard-coded v0.2.0 filename would have
+  broken CI after this bump.
+- Evidence file regenerated and re-verified:
+  `docs/evidence/evidence-v0.2.1.json` (head pinned in README).
+
 ## [0.2.0] — 2026-12-12
 
 The "trusted demo" release: the escrow becomes a hardened, evidence-backed contract,
@@ -25,7 +50,7 @@ run. Full change-by-change log: [UPDATE_LOG.md](UPDATE_LOG.md).
   certificate contract can never trap a released payment.
 - **USDC (ERC20) settlement** via SafeERC20 + approve/transferFrom; local demo uses
   `MockUSDC` (6 decimals, open faucet).
-- **Foundry test suite** (`test/`): 14 unit tests + 6 handler-based invariants
+- **Foundry test suite** (`test/`): 15 unit tests + 6 handler-based invariants
   (~8,000 fuzz calls/run): token conservation, no-release-without-min-readings,
   all-or-nothing settlement, seller-paid accuracy, past-deadline refundability,
   ghost/on-chain state sync. Also: reentrancy attempt (malicious token) and

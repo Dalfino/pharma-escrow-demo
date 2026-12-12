@@ -20,14 +20,14 @@ Built to showcase my transition from **IoT & Data Engineering** into **Real-Worl
 | Every reading extends an on-chain keccak **evidence hash chain** | `evidenceHash` verified in unit test; certificate NFT pins the commitment |
 | Clean delivery mints an **ERC-721 compliance certificate** anchored to the evidence commitment | Unit test + live demo (`DEMO_BREACH=0`) |
 | Static analysis: **zero unmitigated High/Medium findings** in project contracts | Slither, findings triaged in the evidence file (below) |
-| 16 tests pass on every push | CI (`forge test`: 14 unit + 6 invariants, ~8k fuzz calls/run) |
+| 21 tests pass on every push | CI (`forge test`: 15 unit + 6 invariants, ~8k fuzz calls/run) |
 
-**Evidence file:** [docs/evidence/evidence-v0.2.0.json](docs/evidence/evidence-v0.2.0.json) —
+**Evidence file:** [docs/evidence/evidence-v0.2.1.json](docs/evidence/evidence-v0.2.1.json) —
 tamper-evident hash chain over the test-suite result and the Slither scan.
 Head hash (pin):
 
 ```
-784f598286abcea94b0574cff183dfd650b69873af90379357cd973a4ba248e1
+4797797b47c3ffffea13901c03b52b93f7401fd7ea82059a9d837ee77a55763a
 ```
 
 Verify it yourself: `python3 scripts/verify_evidence.py`

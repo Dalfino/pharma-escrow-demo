@@ -61,6 +61,17 @@ ACCEPTED_FINDINGS = [
         "decision": "accepted",
         "justification": "Pragmas are pinned consistently to ^0.8.26 across project contracts.",
     },
+    {
+        "check": "reentrancy-events (Low)",
+        "location": "contracts/ComplianceCertificate.sol :: mintCertificate",
+        "decision": "accepted",
+        "justification": (
+            "The CertificateMinted event is emitted after the external ERC-721 mint "
+            "returns. mintCertificate is only callable by the escrow (sole minter) "
+            "inside endTrip's nonReentrant context, holds no state after the event, "
+            "and the mint is wrapped in try/catch so a failure cannot trap the payment."
+        ),
+    },
 ]
 
 
@@ -75,16 +86,26 @@ def sha(b: bytes) -> str:
 
 
 def parse_test_summary(out: str) -> dict:
+    """Count real results from `forge test` output instead of trusting the first
+    'Suite result' line (that regex once recorded 16 when the true total was 21)."""
     import re
-    m = re.search(r"(\d+) tests? passed, (\d+) failed", out)
-    if m:
-        return {"tests_passed": int(m.group(1)), "tests_failed": int(m.group(2))}
+    passed = re.findall(r"^\[PASS\] (\w+)\(", out, flags=re.M)
+    failed = re.findall(r"^\[FAIL", out, flags=re.M)
+    if passed or failed:
+        unit = sum(1 for name in passed if name.startswith("test"))
+        inv = sum(1 for name in passed if name.startswith("invariant"))
+        return {
+            "tests_passed": len(passed),
+            "tests_failed": len(failed),
+            "unit_tests": unit,
+            "invariant_tests": inv,
+        }
     return {"tests_passed": 0, "tests_failed": 0, "parse_error": True}
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="v0.2.0")
+    ap.add_argument("--version", default="v0.2.1")
     ap.add_argument("--out", default="docs/evidence")
     args = ap.parse_args()
 
@@ -93,13 +114,20 @@ def main() -> int:
     # 0. environment / provenance
     _, commit = run(["git", "rev-parse", "HEAD"])
     commit = commit.strip()
-    _, solc_v = run(["forge", "solc", "--version"])
+    _, forge_v = run(["forge", "--version"])
+    # `forge solc --version` is not a subcommand; the resolved config is authoritative.
+    _, cfg_json = run(["forge", "config", "--json"])
+    try:
+        solc_v = str(json.loads(cfg_json).get("solc_version") or json.loads(cfg_json).get("solc") or "unknown")
+    except Exception:  # noqa: BLE001
+        solc_v = "unknown"
     _, slither_v = run(["slither", "--version"])
     _, node_v = run(["node", "--version"])
     env_entry = {
         "type": "provenance",
         "repo_commit": commit,
-        "solc": solc_v.strip().splitlines()[0] if solc_v else "unknown",
+        "forge": forge_v.strip().splitlines()[0] if forge_v else "unknown",
+        "solc": solc_v,
         "slither": (slither_v.strip() or "unknown"),
         "node": node_v.strip(),
         "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -116,14 +144,21 @@ def main() -> int:
         "exit_code": rc,
         **summary,
         "claim": (
-            "All settlement rules hold: 14 unit tests + 6 invariants pass, including "
+            f"All settlement rules hold: {summary.get('unit_tests', '?')} unit tests and "
+            f"{summary.get('invariant_tests', '?')} invariants pass "
+            f"({summary.get('tests_passed', '?')} total), including "
             "no-release-without-min-readings, all-or-nothing settlement, token "
             "conservation, permissionless timeout refund, and ghost/on-chain state sync."
         ),
     })
 
-    # 2. static analysis
-    rc, out = run(["slither", ".", "--json", "/tmp/slither_evidence.json"])
+    # 2. static analysis — dependency internals (lib/) are filtered out of the
+    # gate; --fail-high makes the exit code meaningful (Slither's default exit
+    # 255 means "any findings exist", which would fail CI forever regardless
+    # of severity). Identical flags to the CI step for parity.
+    rc, out = run(["slither", ".", "--json", "/tmp/slither_evidence.json",
+                   "--compile-force-framework", "Foundry",
+                   "--filter-paths", "lib/", "--fail-high"])
     findings = []
     try:
         raw = json.load(open("/tmp/slither_evidence.json"))
@@ -140,7 +175,7 @@ def main() -> int:
     entries.append({
         "type": "static-analysis",
         "tool": "slither",
-        "command": "slither . --json",
+        "command": "slither . --json --compile-force-framework Foundry --filter-paths lib/ --fail-high",
         "exit_code": rc,
         "findings_total": dict(counts),
         "findings_project_contracts": dict(own_counts),

@@ -32,7 +32,11 @@ jobs:
         run: pip install slither-analyzer
 
       - name: Static analysis (Slither)
-        run: slither . --compile-force-framework Foundry
+        # dependency internals (lib/) are filtered; --fail-high = nonzero exit
+        # only for High findings in project code (Slither's default exit 255
+        # means "any findings exist", which would fail CI on every push
+        # regardless of severity). Same flags as scripts/make_evidence.py.
+        run: slither . --compile-force-framework Foundry --filter-paths "lib/" --fail-high
 
       - name: Build + verify hash-chained evidence file
         run: |

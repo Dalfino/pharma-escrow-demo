@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Verify the hash chain of an evidence file produced by make_evidence.py.
 
-Usage: python3 scripts/verify_evidence.py [path/to/evidence-v0.2.0.json]
+Usage: python3 scripts/verify_evidence.py [path/to/evidence-vX.Y.Z.json]
+With no argument, verifies the newest docs/evidence/evidence-v*.json so the
+command keeps working across version bumps (a hard-coded filename broke CI).
 Exit 0 = chain intact; nonzero = tampered / malformed.
 """
 
+import glob
 import hashlib
 import json
 import sys
@@ -15,7 +18,15 @@ def sha(b: bytes) -> str:
 
 
 def main() -> int:
-    path = sys.argv[1] if len(sys.argv) > 1 else "docs/evidence/evidence-v0.2.0.json"
+    if len(sys.argv) > 1:
+        path = sys.argv[1]
+    else:
+        candidates = sorted(glob.glob("docs/evidence/evidence-v*.json"))
+        if not candidates:
+            print("no evidence file found under docs/evidence/")
+            return 2
+        path = candidates[-1]
+    print(f"verifying: {path}")
     doc = json.load(open(path))
     prev = sha(b"escrow-evidence-v1:genesis")
     for i, entry in enumerate(doc["entries"]):

@@ -2,264 +2,167 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cold Chain Escrow Dashboard</title>
   <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
-    body { font-family: Arial; text-align: center; margin: 40px; }
-    #temp-chart { width: 80%; max-width: 600px; margin: 20px auto; }
-    .status { font-size: 1.5em; font-weight: bold; margin: 10px; }
-    .breach { color: red; }
-    .safe { color: green; }
+    :root { --breach: #c0392b; --safe: #1e8e3e; --ink: #1a1a2e; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, Helvetica, sans-serif; color: var(--ink);
+      margin: 0 auto; padding: clamp(12px, 4vw, 40px); max-width: 760px; text-align: center;
+    }
+    #temp-chart { width: 100%; max-width: 620px; margin: 20px auto; }
+    .status { font-size: clamp(1.1rem, 4vw, 1.5rem); font-weight: bold; margin: 10px 0; }
+    .breach { color: var(--breach); }
+    .safe { color: var(--safe); }
+    .meta {
+      font-size: 0.85rem; word-break: break-all; background: #f4f4f8;
+      border-radius: 8px; padding: 10px 12px; margin: 8px 0; text-align: left;
+    }
+    .grid { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+    .card { background: #f4f4f8; border-radius: 8px; padding: 10px 16px; min-width: 140px; }
+    .card b { display: block; font-size: 1.2rem; }
+    #error { color: var(--breach); font-weight: bold; }
+    @media (max-width: 480px) { .card { min-width: 45%; } }
   </style>
 </head>
 <body>
   <h1>🧬 Pharma Cold Chain Escrow</h1>
-  <p>Contract: <span id="contract-addr"></span></p>
-  <div class="status" id="trip-status">Trip not started</div>
-  <p>Last Temperature: <span id="last-temp">--</span> °C</p>
-  <p>Escrow Balance: <span id="balance">0</span> ETH</p>
+  <p>v0.2 — USDC-settled, evidence-hashed, fuzz-proven escrow</p>
+
+  <div id="error"></div>
+  <div class="meta">Escrow: <span id="contract-addr">loading…</span></div>
+  <div class="status" id="trip-status">Loading…</div>
+
+  <div class="grid">
+    <div class="card"><b id="balance">--</b>Escrow (USDC)</div>
+    <div class="card"><b id="last-temp">--</b>Last Temp (°C)</div>
+    <div class="card"><b id="readings">0</b>Readings</div>
+    <div class="card"><b id="certs">0</b>Certificates</div>
+  </div>
   <canvas id="temp-chart"></canvas>
 
   <script>
-    // ---------- CONFIG ----------
-    const CONTRACT_ADDRESS = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
-    // ⚠️ Only the array! No "abi": in front.
-    const CONTRACT_ABI = [
-      {
-        "inputs": [
-          { "internalType": "address", "name": "_seller", "type": "address" },
-          { "internalType": "address", "name": "_oracle", "type": "address" }
-        ],
-        "stateMutability": "nonpayable",
-        "type": "constructor"
-      },
-      {
-        "anonymous": false,
-        "inputs": [ { "indexed": false, "internalType": "address", "name": "buyer", "type": "address" } ],
-        "name": "PaymentRefunded",
-        "type": "event"
-      },
-      {
-        "anonymous": false,
-        "inputs": [ { "indexed": false, "internalType": "address", "name": "seller", "type": "address" } ],
-        "name": "PaymentReleased",
-        "type": "event"
-      },
-      {
-        "anonymous": false,
-        "inputs": [
-          { "indexed": false, "internalType": "uint256", "name": "temp", "type": "uint256" },
-          { "indexed": false, "internalType": "bool", "name": "safe", "type": "bool" }
-        ],
-        "name": "TemperatureRecorded",
-        "type": "event"
-      },
-      { "anonymous": false, "inputs": [], "name": "TripStarted", "type": "event" },
-      {
-        "inputs": [],
-        "name": "MAX_TEMP",
-        "outputs": [ { "internalType": "uint256", "name": "", "type": "uint256" } ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "MIN_TEMP",
-        "outputs": [ { "internalType": "uint256", "name": "", "type": "uint256" } ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "buyer",
-        "outputs": [ { "internalType": "address", "name": "", "type": "address" } ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      { "inputs": [], "name": "endTrip", "outputs": [], "stateMutability": "nonpayable", "type": "function" },
-      {
-        "inputs": [],
-        "name": "getBalance",
-        "outputs": [ { "internalType": "uint256", "name": "", "type": "uint256" } ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "lastTemperature",
-        "outputs": [ { "internalType": "uint256", "name": "", "type": "uint256" } ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "oracle",
-        "outputs": [ { "internalType": "address", "name": "", "type": "address" } ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      {
-        "inputs": [ { "internalType": "uint256", "name": "_temp", "type": "uint256" } ],
-        "name": "recordTemperature",
-        "outputs": [],
-        "stateMutability": "nonpayable",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "seller",
-        "outputs": [ { "internalType": "address", "name": "", "type": "address" } ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "startTrip",
-        "outputs": [],
-        "stateMutability": "payable",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "state",
-        "outputs": [ { "internalType": "enum ColdChainEscrow.TripState", "name": "", "type": "uint8" } ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "tempBreached",
-        "outputs": [ { "internalType": "bool", "name": "", "type": "bool" } ],
-        "stateMutability": "view",
-        "type": "function"
-      }
-    ];
+    // ---------- CONFIG: single source of truth = deploy/latest.json ----------
+    async function loadManifest() {
+      // absolute path: the demo server serves the repo root (see scripts/demo.sh)
+      const res = await fetch("/deploy/latest.json");
+      if (!res.ok) throw new Error("deploy/latest.json not found — run `make demo` first.");
+      return res.json();
+    }
 
-    // ---------- SETUP ----------
-    const provider = new ethers.providers.JsonRpcProvider("http://127.0.0.1:8545");
-    const contract = new ethers.Contract(CONTRACT_ADDRESS, CONTRACT_ABI, provider);
+    const DEGREE = 1000; // contract stores milli-degrees Celsius
 
-    document.getElementById('contract-addr').textContent = CONTRACT_ADDRESS;
+    loadManifest().then((manifest) => {
+      const escrowInfo = manifest.contracts.escrow;
+      const certInfo = manifest.contracts.certificate;
+      document.getElementById('contract-addr').textContent =
+        `${escrowInfo.address} (${manifest.network})`;
 
-    const ctx = document.getElementById('temp-chart').getContext('2d');
-    const chart = new Chart(ctx, {
-      type: 'line',
-      data: {
-        labels: [],
-        datasets: [
-          {
-            label: 'Temperature (°C)',
-            data: [],
-            borderColor: 'blue',
-            backgroundColor: 'rgba(0,0,255,0.1)',
-            fill: true
-          },
-          {
-            label: 'Min Safe Temp (2°C)',
-            data: [],
-            borderColor: 'green',
-            borderDash: [5,5],
-            pointRadius: 0,
-            fill: false
-          },
-          {
-            label: 'Max Safe Temp (8°C)',
-            data: [],
-            borderColor: 'red',
-            borderDash: [5,5],
-            pointRadius: 0,
-            fill: false
-          }
-        ]
-      },
-      options: {
-        scales: { y: { beginAtZero: false, min: -2, max: 12 } }
-      }
-    });
+      const provider = new ethers.providers.JsonRpcProvider("http://127.0.0.1:8545");
+      const contract = new ethers.Contract(escrowInfo.address, escrowInfo.abi, provider);
+      const cert = new ethers.Contract(certInfo.address, certInfo.abi, provider);
 
-    // ---------- LOAD CURRENT STATE ON OPEN ----------
-    async function loadCurrentState() {
-      try {
-        const stateNum = await contract.state();
+      const ctx = document.getElementById('temp-chart').getContext('2d');
+      const chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: [],
+          datasets: [
+            { label: 'Temperature (°C)', data: [], borderColor: 'blue',
+              backgroundColor: 'rgba(0,0,255,0.1)', fill: true },
+            { label: 'Min Safe (2°C)', data: [], borderColor: 'green',
+              borderDash: [5, 5], pointRadius: 0, fill: false },
+            { label: 'Max Safe (8°C)', data: [], borderColor: 'red',
+              borderDash: [5, 5], pointRadius: 0, fill: false },
+          ],
+        },
+        options: { scales: { y: { min: 0, max: 12 } } },
+      });
+
+      const toC = (milli) => Number(milli) / DEGREE;
+      const statusEl = document.getElementById('trip-status');
+      async function renderStatus() {
+        const stateNum = Number(await contract.state());
         const balance = await contract.getBalance();
-        document.getElementById('balance').textContent = ethers.utils.formatEther(balance);
+        document.getElementById('balance').textContent =
+          (Number(balance) / 1e6).toLocaleString();
+        document.getElementById('readings').textContent =
+          `${await contract.readingsRecorded()} / ${await contract.minReadings()} min`;
+        document.getElementById('certs').textContent = await cert.totalMinted();
 
         if (stateNum === 0) {
-          document.getElementById('trip-status').textContent = 'Trip not started';
-          document.getElementById('trip-status').className = 'status';
+          statusEl.textContent = 'Trip not started'; statusEl.className = 'status';
         } else if (stateNum === 1) {
-          document.getElementById('trip-status').textContent = '🚚 Trip In Progress';
-          document.getElementById('trip-status').className = 'status';
-        } else if (stateNum === 2) {
+          statusEl.textContent = '🚚 Trip In Progress'; statusEl.className = 'status';
+        } else {
           const breached = await contract.tempBreached();
-          if (breached) {
-            document.getElementById('trip-status').textContent = '❌ Payment Refunded to Buyer (Temp Breach)';
-            document.getElementById('trip-status').className = 'status breach';
+          const timedOut = await contract.timedOut();
+          if (timedOut) {
+            statusEl.textContent = '⏱ Oracle timed out — Refunded to Buyer';
+            statusEl.className = 'status breach';
+          } else if (breached) {
+            statusEl.textContent = '❌ Temp Breach — Refunded to Buyer';
+            statusEl.className = 'status breach';
           } else {
-            document.getElementById('trip-status').textContent = '✅ Payment Released to Seller';
-            document.getElementById('trip-status').className = 'status safe';
+            statusEl.textContent = '✅ Released to Seller + Certificate Minted';
+            statusEl.className = 'status safe';
           }
         }
-
-        // Load past temperature events to populate the chart
-        const filter = contract.filters.TemperatureRecorded();
-        const events = await contract.queryFilter(filter, 0, 'latest');
-        events.forEach(event => {
-          const temp = event.args.temp.toNumber();
-          chart.data.labels.push(chart.data.labels.length + 1);
-          chart.data.datasets[0].data.push(temp);
-          chart.data.datasets[1].data.push(2);
-          chart.data.datasets[2].data.push(8);
-        });
-        if (events.length > 0) {
-          document.getElementById('last-temp').textContent = events[events.length-1].args.temp.toNumber();
-        }
-        chart.update();
-      } catch (err) {
-        console.error("Failed to load contract state:", err);
-        document.getElementById('trip-status').textContent = 'Error loading contract. Check console.';
       }
-    }
 
-    // ---------- LIVE EVENT LISTENERS ----------
-    contract.on("TemperatureRecorded", (temp, safe, event) => {
-      const tempNum = temp.toNumber();
-      document.getElementById('last-temp').textContent = tempNum;
-      document.getElementById('last-temp').className = safe ? 'safe' : 'breach';
+      function pushReading(milli, safe) {
+        chart.data.labels.push(chart.data.labels.length + 1);
+        chart.data.datasets[0].data.push(toC(milli));
+        chart.data.datasets[1].data.push(2);
+        chart.data.datasets[2].data.push(8);
+        chart.update();
+      }
 
-      chart.data.labels.push(chart.data.labels.length + 1);
-      chart.data.datasets[0].data.push(tempNum);
-      chart.data.datasets[1].data.push(2);
-      chart.data.datasets[2].data.push(8);
-      chart.update();
+      // ---------- historical readings ----------
+      (async () => {
+        try {
+          const filter = contract.filters.TemperatureRecorded();
+          const events = await contract.queryFilter(filter, 0, 'latest');
+          for (const ev of events) {
+            const milli = ev.args.tempMilliC.toNumber();
+            chart.data.labels.push(chart.data.labels.length + 1);
+            chart.data.datasets[0].data.push(toC(milli));
+            chart.data.datasets[1].data.push(2);
+            chart.data.datasets[2].data.push(8);
+            document.getElementById('last-temp').textContent = toC(milli).toFixed(2);
+            document.getElementById('last-temp').className = ev.args.safe ? 'safe' : 'breach';
+          }
+          chart.update();
+          await renderStatus();
+        } catch (err) {
+          console.error(err);
+          document.getElementById('error').textContent =
+            'Failed to load contract state — is `npx hardhat node` running?';
+        }
+      })();
+
+      // ---------- live events ----------
+      contract.on("TemperatureRecorded", (tempMilliC, safe) => {
+        const milli = tempMilliC.toNumber();
+        document.getElementById('last-temp').textContent = toC(milli).toFixed(2);
+        document.getElementById('last-temp').className = safe ? 'safe' : 'breach';
+        chart.data.labels.push(chart.data.labels.length + 1);
+        chart.data.datasets[0].data.push(toC(milli));
+        chart.data.datasets[1].data.push(2);
+        chart.data.datasets[2].data.push(8);
+        chart.update();
+        renderStatus();
+      });
+      contract.on("TripStarted", renderStatus);
+      contract.on("PaymentReleased", renderStatus);
+      contract.on("PaymentRefunded", renderStatus);
+      contract.on("TripTimedOut", renderStatus);
+    }).catch((err) => {
+      document.getElementById('error').textContent = err.message;
     });
-
-    contract.on("TripStarted", () => {
-      document.getElementById('trip-status').textContent = '🚚 Trip In Progress';
-      document.getElementById('trip-status').className = 'status';
-      updateBalance();
-    });
-
-    contract.on("PaymentReleased", () => {
-      document.getElementById('trip-status').textContent = '✅ Payment Released to Seller';
-      document.getElementById('trip-status').className = 'status safe';
-      updateBalance();
-    });
-
-    contract.on("PaymentRefunded", () => {
-      document.getElementById('trip-status').textContent = '❌ Payment Refunded to Buyer (Temp Breach)';
-      document.getElementById('trip-status').className = 'status breach';
-      updateBalance();
-    });
-
-    async function updateBalance() {
-      const bal = await contract.getBalance();
-      document.getElementById('balance').textContent = ethers.utils.formatEther(bal);
-    }
-
-    // Kick everything off
-    loadCurrentState();
   </script>
 </body>
 </html>

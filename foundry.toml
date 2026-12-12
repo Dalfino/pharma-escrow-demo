@@ -1,0 +1,14 @@
+[profile.default]
+src = "contracts"
+out = "out"
+libs = ["lib"]
+test = "test"
+solc_version = "0.8.26"
+
+[profile.default.invariant]
+runs = 64
+depth = 128
+fail-on-revert = false
+
+[profile.default.fuzz]
+runs = 512

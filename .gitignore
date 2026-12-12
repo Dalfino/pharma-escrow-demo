@@ -1,1 +1,9 @@
-node_modules/ 
+node_modules/
+cache/
+out/
+artifacts/
+deploy/latest.json
+.env
+coverage/
+*.log
+.DS_Store

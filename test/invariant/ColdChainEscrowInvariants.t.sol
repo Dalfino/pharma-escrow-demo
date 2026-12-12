@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.20;
+
+import {StdInvariant} from "forge-std/StdInvariant.sol";
+import {Test} from "forge-std/Test.sol";
+import {ColdChainEscrow} from "../../contracts/ColdChainEscrow.sol";
+import {EscrowHandler} from "./EscrowHandler.t.sol";
+
+/// @dev Invariant suite for ColdChainEscrow. Claims proven here:
+///   I1 Token conservation: escrow + buyer + seller balances always equal total supply
+///      (no partial release, no mint/burn leaks, no donation surprises).
+///   I2 No release without full evidence: a completed, non-breached, non-timed-out trip
+///      required at least `minReadings` recorded readings.
+///   I3 Completed escrows hold zero balance (settlement is all-or-nothing).
+///   I4 Seller receives exactly the amounts released to it (never overpaid).
+///   I5 Past-deadline in-progress trips are always refundable (funds never stuck).
+///   I6 Handler ghost state stays in sync with on-chain counters (no missed transitions).
+contract ColdChainEscrowInvariants is StdInvariant, Test {
+    EscrowHandler internal handler;
+
+    function setUp() public {
+        handler = new EscrowHandler();
+        targetContract(address(handler));
+    }
+
+    // I1
+    function invariant_tokenConservation() public view {
+        uint256 total = handler.token().balanceOf(address(handler.escrow()))
+            + handler.token().balanceOf(handler.buyer())
+            + handler.token().balanceOf(handler.seller());
+        assertEq(total, handler.SUPPLY(), "token supply leaked");
+    }
+
+    // I2
+    function invariant_noReleaseWithoutMinReadings() public view {
+        if (
+            uint8(handler.escrow().state()) == uint8(ColdChainEscrow.TripState.Completed)
+                && !handler.escrow().tempBreached() && !handler.escrow().timedOut()
+        ) {
+            assertGe(
+                handler.escrow().readingsRecorded(),
+                handler.escrow().minReadings(),
+                "released without enough readings"
+            );
+        }
+    }
+
+    // I3
+    function invariant_completedHoldsZeroBalance() public view {
+        if (uint8(handler.escrow().state()) == uint8(ColdChainEscrow.TripState.Completed)) {
+            assertEq(handler.escrow().getBalance(), 0, "completed escrow still holds funds");
+        }
+    }
+
+    // I4
+    function invariant_sellerPaidMatches() public view {
+        assertEq(
+            handler.token().balanceOf(handler.seller()),
+            handler.ghostSellerPaid(),
+            "seller balance diverges from released amounts"
+        );
+    }
+
+    // I5
+    function invariant_pastDeadlineIsAlwaysRefundable() public {
+        if (
+            handler.escrow().state() == ColdChainEscrow.TripState.InProgress
+                && block.timestamp > handler.escrow().deadline()
+        ) {
+            // must not revert — anyone can trigger the refund
+            handler.escrow().timeoutRefund();
+            assertEq(uint8(handler.escrow().state()), uint8(ColdChainEscrow.TripState.Completed));
+        }
+    }
+
+    // I6
+    function invariant_ghostSync() public view {
+        assertEq(handler.ghostReadings(), handler.escrow().readingsRecorded(), "reading counter desync");
+        assertEq(handler.ghostBreached(), handler.escrow().tempBreached(), "breach flag desync");
+        if (handler.ghostSettlementCount() > 0) {
+            assertEq(
+                uint8(handler.escrow().state()),
+                uint8(ColdChainEscrow.TripState.Completed),
+                "ghost settlement without on-chain completion"
+            );
+        }
+    }
+}

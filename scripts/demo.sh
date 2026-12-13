@@ -27,7 +27,8 @@ for i in $(seq 1 30); do
 done
 echo "node up (pid $NODE_PID)"
 
-echo "== [3/6] deploying contracts (writes deploy/latest.json) =="
+echo "== [3/6] deploying contracts (device keys + manifest) =="
+python3 scripts/gen_device_keys.py
 npx hardhat run scripts/deploy.js --network localhost
 
 echo "== [4/6] simulating 3-sensor panel trip (fast mode) =="

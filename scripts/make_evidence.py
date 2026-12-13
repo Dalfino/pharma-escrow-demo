@@ -38,6 +38,37 @@ ACCEPTED_FINDINGS = [
         ),
     },
     {
+        "check": "timestamp (Low)",
+        "location": "contracts/ColdChainEscrow.sol :: recordTemperature (device clock skew)",
+        "decision": "accepted",
+        "justification": (
+            "The DEVICE_TS_TOLERANCE comparison needs a wall-clock reference; block "
+            "timestamps are the only on-chain clock. Skew tolerance is 15 minutes, far "
+            "above miner manipulation (~15s); worst case is rejecting a legitimate "
+            "reading or accepting one up to 15s early — liveness only, no fund risk."
+        ),
+    },
+    {
+        "check": "cyclomatic-complexity (Informational)",
+        "location": "contracts/ColdChainEscrow.sol :: constructor",
+        "decision": "accepted",
+        "justification": (
+            "The constructor validates panel and device-key invariants (zeroes, "
+            "duplicates, curve membership, panel-device match) in straightforward "
+            "loops; splitting it would obscure, not simplify, the validation."
+        ),
+    },
+    {
+        "check": "cache-array-length (Optimization)",
+        "location": "contracts/ColdChainEscrow.sol :: cleanReadings",
+        "decision": "accepted",
+        "justification": (
+            "cleanReadings iterates a 3-element panel; caching oracleList.length saves "
+            "a handful of gas per call at the cost of clarity. View function, never "
+            "called in a hot settlement path."
+        ),
+    },
+    {
         "check": "reentrancy-events (Low)",
         "location": "contracts/ComplianceCertificate.sol :: mintCertificate",
         "decision": "accepted",
@@ -148,9 +179,11 @@ def main() -> int:
             f"{summary.get('invariant_tests', '?')} invariants pass "
             f"({summary.get('tests_passed', '?')} total), including the 2-of-3 panel "
             "quorum verdict (one tampered sensor cannot kill the payment, a breached "
-            "majority refunds), no-release-without-min-readings, all-or-nothing "
-            "settlement, token conservation, permissionless timeout refund, and "
-            "ghost/on-chain state sync."
+            "majority refunds), P-256 device attestation (stolen sensor EOA, replay, "
+            "clock-skew and calldata-tamper rejections), the clean-evidence release "
+            "gate (a chatty compromised sensor cannot back the evidence), "
+            "all-or-nothing settlement, token conservation, permissionless timeout "
+            "refund, and ghost/on-chain state sync."
         ),
     })
 
@@ -184,10 +217,11 @@ def main() -> int:
         "accepted_findings": ACCEPTED_FINDINGS,
         "claim": (
             "Zero High/Medium findings in project contracts at the CI gate "
-            "(--filter-paths lib/ --fail-high). Residual Lows (timestamp-based "
-            "deadline, address(0) certificate sentinel) are documented as accepted "
-            "below; the OpenZeppelin Math.mulDiv 'incorrect-exp' High is the known "
-            "Slither false positive on intentional XOR."
+            "(--filter-paths lib/ --fail-high). Residual Lows and Informationals "
+            "(deadline + device-clock timestamps, address(0) certificate sentinel, "
+            "constructor complexity, a micro-optimization hint) are documented as "
+            "accepted below; the OpenZeppelin Math.mulDiv 'incorrect-exp' High is the "
+            "known Slither false positive on intentional XOR."
         ),
     })
 

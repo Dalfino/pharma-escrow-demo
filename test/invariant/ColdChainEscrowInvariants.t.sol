@@ -6,15 +6,16 @@ import {Test} from "forge-std/Test.sol";
 import {ColdChainEscrow} from "../../contracts/ColdChainEscrow.sol";
 import {EscrowHandler} from "./EscrowHandler.t.sol";
 
-/// @dev Invariant suite for ColdChainEscrow. Claims proven here:
+/// @dev Invariant suite for ColdChainEscrow v0.3 (quorum oracle). Claims proven here:
 ///   I1 Token conservation: escrow + buyer + seller balances always equal total supply
 ///      (no partial release, no mint/burn leaks, no donation surprises).
-///   I2 No release without full evidence: a completed, non-breached, non-timed-out trip
-///      required at least `minReadings` recorded readings.
+///   I2 No release without full evidence: a completed, clean-verdict, non-timed-out trip
+///      required at least `minReadings` aggregate readings from the panel.
 ///   I3 Completed escrows hold zero balance (settlement is all-or-nothing).
 ///   I4 Seller receives exactly the amounts released to it (never overpaid).
 ///   I5 Past-deadline in-progress trips are always refundable (funds never stuck).
-///   I6 Handler ghost state stays in sync with on-chain counters (no missed transitions).
+///   I6 Ghost state stays in sync with on-chain counters (no missed transitions),
+///      including the breached-sensor count that drives the quorum verdict.
 contract ColdChainEscrowInvariants is StdInvariant, Test {
     EscrowHandler internal handler;
 
@@ -35,7 +36,7 @@ contract ColdChainEscrowInvariants is StdInvariant, Test {
     function invariant_noReleaseWithoutMinReadings() public view {
         if (
             uint8(handler.escrow().state()) == uint8(ColdChainEscrow.TripState.Completed)
-                && !handler.escrow().tempBreached() && !handler.escrow().timedOut()
+                && !handler.ghostBreached() && !handler.escrow().timedOut()
         ) {
             assertGe(
                 handler.escrow().readingsRecorded(),
@@ -64,7 +65,7 @@ contract ColdChainEscrowInvariants is StdInvariant, Test {
     // I5
     function invariant_pastDeadlineIsAlwaysRefundable() public {
         if (
-            handler.escrow().state() == ColdChainEscrow.TripState.InProgress
+            uint8(handler.escrow().state()) == uint8(ColdChainEscrow.TripState.InProgress)
                 && block.timestamp > handler.escrow().deadline()
         ) {
             // must not revert — anyone can trigger the refund
@@ -76,7 +77,8 @@ contract ColdChainEscrowInvariants is StdInvariant, Test {
     // I6
     function invariant_ghostSync() public view {
         assertEq(handler.ghostReadings(), handler.escrow().readingsRecorded(), "reading counter desync");
-        assertEq(handler.ghostBreached(), handler.escrow().tempBreached(), "breach flag desync");
+        assertEq(handler.ghostBreachedSensors(), handler.escrow().breachedSensors(), "breached-sensor desync");
+        assertEq(handler.ghostBreached(), handler.escrow().majorityBreached(), "verdict desync");
         if (handler.ghostSettlementCount() > 0) {
             assertEq(
                 uint8(handler.escrow().state()),

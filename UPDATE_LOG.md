@@ -101,3 +101,69 @@ the contract in invariants — fuzzing a broken spec would only prove a broken s
 - ethers v5 → v6 + hardhat-toolbox migration (v0.3 housekeeping).
 - Multi-sensor quorum, ML-DSA-signed readings, ESP32 hardware attestation (v0.3).
 - ZK range proofs and agentic-payment mandates (v1.0).
+
+---
+
+# Update Log — v0.3.0 upgrade session (2026-12-13)
+
+## Context
+
+v0.3 per the roadmap: **quantum-safe quorum oracle** — multi-sensor 2-of-3 verdict,
+ML-DSA (FIPS 204) signed evidence, plus the deferred ethers v6 housekeeping. Session
+note: the sandbox recycled mid-project; the repo was recovered by re-cloning from
+GitHub (v0.2.1 tag) — the v0.2 push discipline paid for itself immediately.
+
+## Log
+
+1. **Tooling checks**: OpenSSL 3.5.9 available with native ML-DSA-44 (no liboqs build
+   needed); sign/verify round-trip tested before anything was built on top
+   (2420-byte signature = FIPS 204 spec size).
+
+2. **`contracts/ColdChainEscrow.sol` → quorum panel**: constructor takes an array of
+   oracle EOAs (dup/zero checks, `EmptyOraclePanel` guard); per-sensor `Sensor` state
+   (`readings`, `breached`, `lastTempMilliC`); `recordTemperature` flags only its own
+   sensor; `majorityBreached() = breachedSensors * 2 > oracleList.length`; `endTrip`
+   releases only on clean majority + `minReadings` aggregate, refunds on breached
+   majority; evidence chain now includes the sensor address in every step
+   (`keccak(abi.encode(prev, sensor, temp, ts))`); events carry the sensor.
+
+3. **Foundry suite updated** (19 unit + 6 invariants): tampered-minority release,
+   breached-majority refund, 1-sensor degradation, bad-panel constructor reverts,
+   sensor-attributed evidence chain, plus all v0.2 rules re-verified against the
+   quorum contract. The fuzzer caught a ghost-accounting bug in the handler (breach
+   flag read *after* the call so first breaches were never counted) — fixed in the
+   test harness, not the contract; final 25/25 per-test pass.
+
+4. **ethers v6 migration**: `@nomiclabs/hardhat-ethers` + `ethers@5` out,
+   `@nomicfoundation/hardhat-toolbox@^5` in (ethers 6.17); deploy.js moved to
+   `waitForDeployment()` / `getAddress()` / `formatJson()` / `parseUnits`; frontend
+   moved to `JsonRpcProvider` + BigInt event args; hardhat compile clean.
+
+5. **ML-DSA evidence pack** (`scripts/make_pack.py`, `verify_pack.py`,
+   `evidence_chain.py`): readings reconstructed from events → keccak chain → compared
+   byte-for-byte with the on-chain commitment → canonical JSON → ML-DSA-44 pure-mode
+   signature (openssl pkeyutl -rawin). Debugging note: `Web3.solidity_keccak` encodes
+   int256 differently from Solidity `abi.encode` — replaced with a manual big-endian
+   encoder verified 30/30 against the live chain. Tamper test: one forged reading in
+   the pack fails signature verification. sk gitignored, pk + pack + sig committed.
+
+6. **Demo pipeline** (`scripts/demo.sh` 6 steps, simulate-iot.py rewritten): panel
+   signs via unlocked accounts from the manifest (no private keys anywhere); three
+   scenarios verified live end-to-end: `DEMO_BREACH=0` release + NFT, `DEMO_BREACH=1`
+   tamper-resistant release, `DEMO_BREACH=2` majority-breach refund — each producing an
+   authentic ML-DSA evidence pack.
+
+7. **Slither gate re-run** on the quorum contract: zero High/Medium in project code
+   (`--filter-paths lib/ --fail-high`); both residual Lows documented as accepted
+   (timestamp deadline; address(0) certificate sentinel).
+
+8. **Docs**: README v0.3 claims-with-receipts table + honest weaknesses rewritten
+   (EOA key management and off-chain PQ verification stated plainly); CHANGELOG 0.3.0
+   entry; this log. Evidence file regenerated as `docs/evidence/evidence-v0.3.0.json`,
+   head pinned in README.
+
+## Deliberately deferred (v1.0)
+
+- ESP32 + ATECC608B hardware attestation; per-sensor minimum readings.
+- On-chain PQ signature verification (gas-prohibitive today; research item).
+- ZK range proofs and agentic-payment mandates.

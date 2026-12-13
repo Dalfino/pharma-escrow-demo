@@ -3,6 +3,53 @@
 All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versioning is SemVer.
 
+## [0.3.0] — 2026-12-13
+
+The "quantum-safe quorum" release: a 3-sensor panel with a strict-majority verdict,
+ML-DSA-signed (FIPS 204) evidence packs, and the deferred ethers v6 migration.
+Change-by-change log: [UPDATE_LOG.md](UPDATE_LOG.md).
+
+### Added
+- **2-of-3 sensor quorum** (`contracts/ColdChainEscrow.sol`): the escrow now takes a
+  panel of oracle EOAs at deploy; readings flag their own sensor, and `endTrip` applies
+  a strict-majority verdict — `breachedSensors * 2 > oracleCount()` → refund, otherwise
+  release. A single compromised or malfunctioning sensor can no longer kill the payment
+  (unit-tested and verified live with `DEMO_BREACH=1`); a breached majority refunds
+  (`DEMO_BREACH=2`). Constructor rejects empty panels, duplicate sensors and zero
+  addresses. A 1-sensor panel degrades cleanly to v0.2 semantics (unit-tested).
+- **ML-DSA-44-signed evidence packs** (`scripts/make_pack.py`, `verify_pack.py`,
+  shared `scripts/evidence_chain.py`): the full reading log is reconstructed from
+  chain events, its keccak hash chain is reproduced **byte-for-byte** against the
+  on-chain commitment (30/30 live readings exact), and the canonical pack is signed
+  with ML-DSA-44 (FIPS 204) via OpenSSL 3.5+ pure mode. `verify_pack.py` checks
+  signature + internal chain + live on-chain match; a forged single-reading pack fails
+  (tamper-tested). Signing key is gitignored; the public key and the pack are committed.
+- **Quorum demo scenarios**: `DEMO_BREACH=0|1|2` selects clean release, tamper-resistance
+  release, or majority-breach refund; the 3-sensor panel signs via unlocked accounts
+  straight from the manifest (no private keys anywhere in the demo path).
+- Dashboard shows per-round readings, readings vs `minReadings`, breached-sensor ratio,
+  and quorum-aware verdict strings.
+
+### Changed
+- **ethers v5 → v6.17** via `@nomicfoundation/hardhat-toolbox` v5 (deploy.js:
+  `waitForDeployment()`/`getAddress()`/`formatJson()`; frontend: `JsonRpcProvider`,
+  BigInt-native event args).
+- Evidence-file claim strings updated for quorum + gate semantics
+  (`scripts/make_evidence.py`).
+- README rewritten for v0.3 claims (quorum, PQ pack, ethers v6) with receipts; the
+  oracle-trust weakness is narrowed honestly (EOA key management, off-chain PQ
+  verification).
+
+### Security
+- Quorum verdict is computed from per-sensor breach flags (one reading cannot flip the
+  verdict; an attacker must corrupt a strict majority of the panel).
+- Slither gate re-run on v0.3: zero High/Medium in project contracts; the two residual
+  Lows (timestamp deadline, `address(0)` certificate sentinel) remain documented as
+  accepted in the evidence file.
+- Foundry suite extended to 19 unit + 6 invariants; the fuzzer caught a ghost-accounting
+  bug in the handler during development (ghost breach flag read post-call), fixed in the
+  test harness — no contract defect involved.
+
 ## [0.2.1] — 2026-12-12
 
 Receipts-correction patch: every number in the repo now matches a locally

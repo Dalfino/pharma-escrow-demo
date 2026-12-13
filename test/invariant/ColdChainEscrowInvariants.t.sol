@@ -6,11 +6,10 @@ import {Test} from "forge-std/Test.sol";
 import {ColdChainEscrow} from "../../contracts/ColdChainEscrow.sol";
 import {EscrowHandler} from "./EscrowHandler.t.sol";
 
-/// @dev Invariant suite for ColdChainEscrow v0.3 (quorum oracle). Claims proven here:
-///   I1 Token conservation: escrow + buyer + seller balances always equal total supply
-///      (no partial release, no mint/burn leaks, no donation surprises).
-///   I2 No release without full evidence: a completed, clean-verdict, non-timed-out trip
-///      required at least `minReadings` aggregate readings from the panel.
+/// @dev Invariant suite for ColdChainEscrow v0.4 (device-attested quorum oracle).
+///   I1 Token conservation: escrow + buyer + seller balances always equal total supply.
+///   I2 No release without clean evidence: a completed, clean-verdict, non-timed-out
+///      trip required >= `minReadings` readings from NON-breached sensors.
 ///   I3 Completed escrows hold zero balance (settlement is all-or-nothing).
 ///   I4 Seller receives exactly the amounts released to it (never overpaid).
 ///   I5 Past-deadline in-progress trips are always refundable (funds never stuck).
@@ -33,16 +32,13 @@ contract ColdChainEscrowInvariants is StdInvariant, Test {
     }
 
     // I2
-    function invariant_noReleaseWithoutMinReadings() public view {
+    function invariant_noReleaseWithoutCleanEvidence() public view {
         if (
             uint8(handler.escrow().state()) == uint8(ColdChainEscrow.TripState.Completed)
                 && !handler.ghostBreached() && !handler.escrow().timedOut()
         ) {
-            assertGe(
-                handler.escrow().readingsRecorded(),
-                handler.escrow().minReadings(),
-                "released without enough readings"
-            );
+            uint256 clean = _cleanReadings(handler.escrow());
+            assertGe(clean, handler.escrow().minReadings(), "released without enough clean readings");
         }
     }
 
@@ -85,6 +81,16 @@ contract ColdChainEscrowInvariants is StdInvariant, Test {
                 uint8(ColdChainEscrow.TripState.Completed),
                 "ghost settlement without on-chain completion"
             );
+        }
+    }
+
+    /// @dev Recompute the clean-reading count from on-chain per-sensor state.
+    function _cleanReadings(ColdChainEscrow e) internal view returns (uint256 total) {
+        uint256 n = e.oracleCount();
+        for (uint256 i = 0; i < n; i++) {
+            address sensor = e.oracleList(i);
+            (uint256 readings, bool breached, ) = e.sensors(sensor);
+            if (!breached) total += readings;
         }
     }
 }

@@ -3,7 +3,7 @@ const fs = require("fs");
 const path = require("path");
 
 /**
- * Deploys the full v0.2 stack and writes `deploy/latest.json` — the single
+ * Deploys the full v0.3 stack and writes `deploy/latest.json` — the single
  * source of truth the Python simulator and the dashboard both read. No more
  * copy-pasting contract addresses by hand.
  *
@@ -13,21 +13,23 @@ const path = require("path");
  *    deploys ComplianceCertificate + ColdChainEscrow. Requires a funded key.
  */
 async function main() {
-  const [buyer, seller, oracle] = await hre.ethers.getSigners();
+  const [buyer, seller, sensor1, sensor2, sensor3] = await hre.ethers.getSigners();
   const network = hre.network.name;
   const chainId = (await hre.ethers.provider.getNetwork()).chainId;
 
   const MIN_READINGS = 10;
   const MAX_TRIP_DURATION = 7 * 24 * 60 * 60; // 7 days cap on startTrip durations
+  const PANEL = [sensor1.address, sensor2.address, sensor3.address];
 
   // ---- settlement token ----
   let tokenAddress = process.env.TOKEN_ADDRESS;
   let token;
   if (network === "localhost" || network === "hardhat") {
-    token = await hre.ethers.getContractFactory("MockUSDC").then((f) => f.deploy("Mock USDC", "USDC", 6));
-    await token.deployed();
-    tokenAddress = token.address;
-    await token.mint(buyer.address, hre.ethers.utils.parseUnits("10000", 6)); // demo faucet
+    token = await hre.ethers.getContractFactory("MockUSDC").then((f) =>
+      f.deploy("Mock USDC", "USDC", 6));
+    await token.waitForDeployment();
+    tokenAddress = await token.getAddress();
+    await token.mint(buyer.address, hre.ethers.parseUnits("10000", 6)); // demo faucet
     console.log("MockUSDC deployed:", tokenAddress, "(minted 10,000 USDC to buyer)");
   } else {
     if (!tokenAddress) {
@@ -40,17 +42,20 @@ async function main() {
   // ---- certificate + escrow ----
   const cert = await hre.ethers.getContractFactory("ComplianceCertificate")
     .then((f) => f.deploy("https://pharma-escrow-demo.example/cert/"));
-  await cert.deployed();
+  await cert.waitForDeployment();
+  const certAddress = await cert.getAddress();
 
   const escrow = await hre.ethers.getContractFactory("ColdChainEscrow")
-    .then((f) => f.deploy(tokenAddress, seller.address, oracle.address, cert.address, MIN_READINGS, MAX_TRIP_DURATION));
-  await escrow.deployed();
+    .then((f) => f.deploy(tokenAddress, seller.address, PANEL, certAddress, MIN_READINGS, MAX_TRIP_DURATION));
+  await escrow.waitForDeployment();
+  const escrowAddress = await escrow.getAddress();
 
-  await cert.setMinter(escrow.address);
+  await cert.setMinter(escrowAddress);
 
-  console.log("ComplianceCertificate deployed to:", cert.address);
-  console.log("ColdChainEscrow deployed to:", escrow.address);
-  console.log("Buyer:", buyer.address, "| Seller:", seller.address, "| Oracle:", oracle.address);
+  console.log("ComplianceCertificate deployed to:", certAddress);
+  console.log("ColdChainEscrow deployed to:", escrowAddress);
+  console.log("Buyer:", buyer.address, "| Seller:", seller.address);
+  console.log("Sensor panel:", PANEL.join("  "));
 
   // ---- write the shared manifest ----
   const manifest = {
@@ -62,12 +67,12 @@ async function main() {
     accounts: {
       buyer: buyer.address,
       seller: seller.address,
-      oracle: oracle.address,
+      oracles: PANEL,
     },
     contracts: {
-      escrow: { address: escrow.address, abi: JSON.parse(escrow.interface.format(ethers.utils.FormatTypes.json)) },
-      certificate: { address: cert.address, abi: JSON.parse(cert.interface.format(ethers.utils.FormatTypes.json)) },
-      token: { address: tokenAddress, abi: JSON.parse(tokenContract.interface.format(ethers.utils.FormatTypes.json)) },
+      escrow: { address: escrowAddress, abi: JSON.parse(escrow.interface.formatJson()) },
+      certificate: { address: certAddress, abi: JSON.parse(cert.interface.formatJson()) },
+      token: { address: tokenAddress, abi: JSON.parse(tokenContract.interface.formatJson()) },
     },
   };
   const outDir = path.join(__dirname, "..", "deploy");

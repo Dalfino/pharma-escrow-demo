@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Cold Chain Escrow Dashboard</title>
-  <script src="https://cdn.jsdelivr.net/npm/ethers@5.7.2/dist/ethers.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.13.4/dist/ethers.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <style>
     :root { --breach: #c0392b; --safe: #1e8e3e; --ink: #1a1a2e; }
@@ -30,7 +30,7 @@
 </head>
 <body>
   <h1>🧬 Pharma Cold Chain Escrow</h1>
-  <p>v0.2 — USDC-settled, evidence-hashed, fuzz-proven escrow</p>
+  <p>v0.3 — USDC-settled, 2-of-3 sensor quorum, ML-DSA-signed evidence, fuzz-proven</p>
 
   <div id="error"></div>
   <div class="meta">Escrow: <span id="contract-addr">loading…</span></div>
@@ -40,6 +40,7 @@
     <div class="card"><b id="balance">--</b>Escrow (USDC)</div>
     <div class="card"><b id="last-temp">--</b>Last Temp (°C)</div>
     <div class="card"><b id="readings">0</b>Readings</div>
+    <div class="card"><b id="verdict">--</b>Breached sensors</div>
     <div class="card"><b id="certs">0</b>Certificates</div>
   </div>
   <canvas id="temp-chart"></canvas>
@@ -61,7 +62,7 @@
       document.getElementById('contract-addr').textContent =
         `${escrowInfo.address} (${manifest.network})`;
 
-      const provider = new ethers.providers.JsonRpcProvider("http://127.0.0.1:8545");
+      const provider = new ethers.JsonRpcProvider("http://127.0.0.1:8545");
       const contract = new ethers.Contract(escrowInfo.address, escrowInfo.abi, provider);
       const cert = new ethers.Contract(certInfo.address, certInfo.abi, provider);
 
@@ -84,6 +85,15 @@
 
       const toC = (milli) => Number(milli) / DEGREE;
       const statusEl = document.getElementById('trip-status');
+
+      function pushReading(milli) {
+        chart.data.labels.push(chart.data.labels.length + 1);
+        chart.data.datasets[0].data.push(toC(milli));
+        chart.data.datasets[1].data.push(2);
+        chart.data.datasets[2].data.push(8);
+        chart.update();
+      }
+
       async function renderStatus() {
         const stateNum = Number(await contract.state());
         const balance = await contract.getBalance();
@@ -91,20 +101,22 @@
           (Number(balance) / 1e6).toLocaleString();
         document.getElementById('readings').textContent =
           `${await contract.readingsRecorded()} / ${await contract.minReadings()} min`;
-        document.getElementById('certs').textContent = await cert.totalMinted();
+        const breached = Number(await contract.breachedSensors());
+        const total = Number(await contract.oracleCount());
+        document.getElementById('verdict').textContent = `${breached} / ${total}`;
+        document.getElementById('certs').textContent = Number(await cert.totalMinted());
 
         if (stateNum === 0) {
           statusEl.textContent = 'Trip not started'; statusEl.className = 'status';
         } else if (stateNum === 1) {
           statusEl.textContent = '🚚 Trip In Progress'; statusEl.className = 'status';
         } else {
-          const breached = await contract.tempBreached();
           const timedOut = await contract.timedOut();
           if (timedOut) {
             statusEl.textContent = '⏱ Oracle timed out — Refunded to Buyer';
             statusEl.className = 'status breach';
-          } else if (breached) {
-            statusEl.textContent = '❌ Temp Breach — Refunded to Buyer';
+          } else if (breached * 2 > total) {
+            statusEl.textContent = '❌ Panel Majority Breach — Refunded to Buyer';
             statusEl.className = 'status breach';
           } else {
             statusEl.textContent = '✅ Released to Seller + Certificate Minted';
@@ -113,25 +125,14 @@
         }
       }
 
-      function pushReading(milli, safe) {
-        chart.data.labels.push(chart.data.labels.length + 1);
-        chart.data.datasets[0].data.push(toC(milli));
-        chart.data.datasets[1].data.push(2);
-        chart.data.datasets[2].data.push(8);
-        chart.update();
-      }
-
       // ---------- historical readings ----------
       (async () => {
         try {
-          const filter = contract.filters.TemperatureRecorded();
-          const events = await contract.queryFilter(filter, 0, 'latest');
+          const events = await contract.queryFilter(
+            contract.filters.TemperatureRecorded(), 0, 'latest');
           for (const ev of events) {
-            const milli = ev.args.tempMilliC.toNumber();
-            chart.data.labels.push(chart.data.labels.length + 1);
-            chart.data.datasets[0].data.push(toC(milli));
-            chart.data.datasets[1].data.push(2);
-            chart.data.datasets[2].data.push(8);
+            const milli = Number(ev.args.tempMilliC);
+            pushReading(milli);
             document.getElementById('last-temp').textContent = toC(milli).toFixed(2);
             document.getElementById('last-temp').className = ev.args.safe ? 'safe' : 'breach';
           }
@@ -144,16 +145,12 @@
         }
       })();
 
-      // ---------- live events ----------
-      contract.on("TemperatureRecorded", (tempMilliC, safe) => {
-        const milli = tempMilliC.toNumber();
+      // ---------- live events (v0.3: sensor-attributed) ----------
+      contract.on("TemperatureRecorded", (sensor, tempMilliC, safe) => {
+        const milli = Number(tempMilliC);
         document.getElementById('last-temp').textContent = toC(milli).toFixed(2);
         document.getElementById('last-temp').className = safe ? 'safe' : 'breach';
-        chart.data.labels.push(chart.data.labels.length + 1);
-        chart.data.datasets[0].data.push(toC(milli));
-        chart.data.datasets[1].data.push(2);
-        chart.data.datasets[2].data.push(8);
-        chart.update();
+        pushReading(milli);
         renderStatus();
       });
       contract.on("TripStarted", renderStatus);

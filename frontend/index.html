@@ -39,7 +39,7 @@
   <div class="grid">
     <div class="card"><b id="balance">--</b>Escrow (USDC)</div>
     <div class="card"><b id="last-temp">--</b>Last Temp (°C)</div>
-    <div class="card"><b id="readings">0</b>Readings</div>
+    <div class="card"><b id="readings">0</b>Clean evidence readings</div>
     <div class="card"><b id="verdict">--</b>Breached sensors</div>
     <div class="card"><b id="certs">0</b>Certificates</div>
   </div>
@@ -100,7 +100,7 @@
         document.getElementById('balance').textContent =
           (Number(balance) / 1e6).toLocaleString();
         document.getElementById('readings').textContent =
-          `${await contract.readingsRecorded()} / ${await contract.minReadings()} min`;
+          `${await contract.cleanReadings()} / ${await contract.minReadings()} min`;
         const breached = Number(await contract.breachedSensors());
         const total = Number(await contract.oracleCount());
         document.getElementById('verdict').textContent = `${breached} / ${total}`;

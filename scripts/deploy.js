@@ -3,9 +3,13 @@ const fs = require("fs");
 const path = require("path");
 
 /**
- * Deploys the full v0.3 stack and writes `deploy/latest.json` — the single
+ * Deploys the full v0.4 stack and writes `deploy/latest.json` — the single
  * source of truth the Python simulator and the dashboard both read. No more
  * copy-pasting contract addresses by hand.
+ *
+ * v0.4: the escrow constructor binds each panel sensor to its P-256 device
+ * public key (ATECC608B stand-in) from devices.json — run scripts/gen_device_keys.py
+ * first (demo.sh does this automatically).
  *
  * Networks:
  *  - localhost (default demo): deploys MockUSDC, mints 10k USDC to the buyer.
@@ -20,6 +24,18 @@ async function main() {
   const MIN_READINGS = 10;
   const MAX_TRIP_DURATION = 7 * 24 * 60 * 60; // 7 days cap on startTrip durations
   const PANEL = [sensor1.address, sensor2.address, sensor3.address];
+
+  // ---- device public keys (one per sensor, same order) ----
+  const devicesPath = path.join(__dirname, "..", "devices.json");
+  if (!fs.existsSync(devicesPath)) {
+    throw new Error("devices.json not found — run `python3 scripts/gen_device_keys.py` first");
+  }
+  const devicesJson = JSON.parse(fs.readFileSync(devicesPath, "utf8"));
+  const devices = PANEL.map((addr, i) => ({
+    sensor: addr,
+    qx: "0x" + devicesJson.devices[i].qxHex,
+    qy: "0x" + devicesJson.devices[i].qyHex,
+  }));
 
   // ---- settlement token ----
   let tokenAddress = process.env.TOKEN_ADDRESS;
@@ -46,7 +62,7 @@ async function main() {
   const certAddress = await cert.getAddress();
 
   const escrow = await hre.ethers.getContractFactory("ColdChainEscrow")
-    .then((f) => f.deploy(tokenAddress, seller.address, PANEL, certAddress, MIN_READINGS, MAX_TRIP_DURATION));
+    .then((f) => f.deploy(tokenAddress, seller.address, PANEL, devices, certAddress, MIN_READINGS, MAX_TRIP_DURATION));
   await escrow.waitForDeployment();
   const escrowAddress = await escrow.getAddress();
 
@@ -55,7 +71,8 @@ async function main() {
   console.log("ComplianceCertificate deployed to:", certAddress);
   console.log("ColdChainEscrow deployed to:", escrowAddress);
   console.log("Buyer:", buyer.address, "| Seller:", seller.address);
-  console.log("Sensor panel:", PANEL.join("  "));
+  PANEL.forEach((p, i) => console.log(
+    `  sensor ${i + 1}: ${p}  device 0x${devicesJson.devices[i].qxHex.slice(0, 16)}…`));
 
   // ---- write the shared manifest ----
   const manifest = {
@@ -69,6 +86,7 @@ async function main() {
       seller: seller.address,
       oracles: PANEL,
     },
+    devices: devicesJson.devices.map((d) => ({ index: d.index, qxHex: d.qxHex, qyHex: d.qyHex })),
     contracts: {
       escrow: { address: escrowAddress, abi: JSON.parse(escrow.interface.formatJson()) },
       certificate: { address: certAddress, abi: JSON.parse(cert.interface.formatJson()) },

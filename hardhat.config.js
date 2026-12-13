@@ -15,7 +15,10 @@ const SEPOLIA_USDC = "0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238"; // Circle Sep
 module.exports = {
   solidity: {
     version: "0.8.26",
-    settings: { evmVersion: "cancun" }, // OpenZeppelin v5 uses mcopy (Cancun)
+    settings: {
+      evmVersion: "cancun", // OpenZeppelin v5 uses mcopy (Cancun)
+      optimizer: { enabled: true, runs: 800 }, // OZ P256 fallback needs the optimizer
+    },
   },
   networks: {
     hardhat: {},

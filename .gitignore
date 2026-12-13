@@ -7,6 +7,7 @@ deploy/latest.json
 coverage/
 *.log
 .DS_Store
+devices.json
 evidence_pqc/ml-dsa-44.sk.pem
 evidence_pqc/pack.canonical.bin
 evidence_pqc/pack.sig.raw

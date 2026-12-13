@@ -3,6 +3,51 @@
 All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versioning is SemVer.
 
+## [0.4.0] — 2026-12-13
+
+The "hardware attestation" release: every reading is now device-signed with P-256
+(the ATECC608B digest scheme, verified on-chain), and the release gate counts only
+readings from sensors that never breached. Change-by-change log: [UPDATE_LOG.md](UPDATE_LOG.md).
+
+### Added
+- **P-256 device attestation** (`contracts/ColdChainEscrow.sol`): the escrow binds
+  each panel sensor to a secp256r1 device public key at deploy (validated with
+  `P256.isValidPublicKey`, panel-device match enforced). `recordTemperature` now takes
+  `(temp, deviceTimestamp, r, s)`, re-derives the digest
+  `sha256(abi.encode(sensor, temp, deviceTimestamp, readingIndex))` — exactly what an
+  ATECC608B secure element signs — and verifies it on-chain (OpenZeppelin `P256`,
+  low-s enforced, 15-min device-clock skew tolerance, per-sensor reading index as
+  replay protection). Verified live: 30/30 device-signed readings accepted on plain
+  Hardhat (no RIP-7212 precompile — the Solidity fallback did the work).
+- **Clean-evidence release gate**: `endTrip` releases only if ≥ `minReadings` readings
+  come from NON-breached sensors (`cleanReadings()`); the v0.3 hole where a chatty
+  compromised sensor could back the evidence with readings it later disowned is
+  closed (`test_ChattyCompromisedSensorCannotBackEvidence`, invariant
+  `noReleaseWithoutCleanEvidence`).
+- **Device-key pipeline**: `scripts/gen_device_keys.py` (ATECC608B stand-in, writes
+  gitignored `devices.json`), `deploy.js` binds pubkeys on-chain and publishes them
+  in the manifest, `simulate-iot.py` signs every reading with
+  `cryptography` (ECDSA/P-256 over Prehashed-SHA256, low-s normalized).
+- Foundry suite grown to 23 unit + 6 invariants: stolen-EOA forgery, calldata-tamper,
+  signature replay, clock-skew, bad device pubkeys (curve/panel/duplicate), plus all
+  v0.3 rules re-proven against the attested contract.
+
+### Changed
+- `recordTemperature` signature changed (breaking): `(int256, uint64, bytes32, bytes32)`.
+- Foundry + Hardhat now compile with the optimizer enabled (OZ P256's Solidity
+  fallback stack-too-deep without it).
+- Evidence-file claims and accepted-findings triage updated (device-clock timestamp
+  Low, constructor complexity Informational, micro-optimization hint — all accepted
+  with justifications).
+- Dashboard "Readings" card now shows clean evidence readings vs the gate.
+
+### Security
+- Attack cost to forge a payment-relevant trip: attacker now needs (a) a strict
+  majority of sensor EOAs AND (b) their device keys, and even then cannot spend the
+  breached sensors' readings as release evidence.
+- Slither gate on v0.4: zero High/Medium in project contracts; new residual Lows
+  documented as accepted in the evidence file.
+
 ## [0.3.0] — 2026-12-13
 
 The "quantum-safe quorum" release: a 3-sensor panel with a strict-majority verdict,

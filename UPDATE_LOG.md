@@ -167,3 +167,70 @@ GitHub (v0.2.1 tag) — the v0.2 push discipline paid for itself immediately.
 - ESP32 + ATECC608B hardware attestation; per-sensor minimum readings.
 - On-chain PQ signature verification (gas-prohibitive today; research item).
 - ZK range proofs and agentic-payment mandates.
+
+---
+
+# Update Log — v0.4.0 upgrade session (2026-12-13)
+
+## Context
+
+v1.0 roadmap pulled forward: the **hardware-attestation slice** — P-256 device
+signatures (the ATECC608B digest scheme) verified on-chain, plus the clean-evidence
+release gate that closes v0.3's chatty-compromised-sensor hole. Session note: the
+sandbox recycled AGAIN between turns and wiped the unpushed v0.3.0 commits; they were
+rebuilt byte-for-byte from the working record and re-committed (dc7fb81..471c907).
+Mitigation: a git bundle is now snapshotted to a recycle-safe location after every
+milestone.
+
+## Log
+
+1. **Attestation design**: ATECC608B signs SHA-256 digests with an on-chip P-256 key.
+   Contract digest: `sha256(abi.encode(sensor, tempMilliC, deviceTimestamp,
+   readingIndex))` — sensor address binds the sig to the oracle EOA, the per-sensor
+   0-based reading index makes signatures non-replayable, deviceTimestamp gets a
+   15-minute skew tolerance (the chip has no RTC; the MCU clock is the reference).
+
+2. **`contracts/ColdChainEscrow.sol` v0.4**: `DeviceKey` structs in the constructor
+  (curve-validated via `P256.isValidPublicKey`, panel-device match, duplicate guard);
+   `recordTemperature(temp, deviceTs, r, s)` verifies with OpenZeppelin `P256.verify`
+   (low-s enforced). `endTrip` gate changed to `cleanReadings() >= minReadings`
+   (loop over the panel, non-breached sensors only). Two compile fixes: Foundry and
+   Hardhat both needed the optimizer ON (OZ P256 solidity fallback is stack-too-deep
+   without it) — recorded in foundry.toml + hardhat.config.js.
+
+3. **Tests**: `vm.signP256` cheatcode with a low-s normalizer (P256.N from the OZ
+   source, not from memory). New unit tests: stolen-EOA forgery (wrong device key +
+   calldata tamper), replay rejection via reading index, clock-skew revert, constructor
+   device validation, chatty-compromised-sensor evidence exclusion. Handler signs
+   properly in the invariant suite so fuzz failures measure settlement logic, not
+   signature plumbing; I2 now recomputes clean readings from on-chain state. One
+   off-by-one in my own test math (aggregate 18, not 17) caught by the run.
+
+4. **Pipeline**: `gen_device_keys.py` (software stand-in for the chip; devices.json
+   gitignored), deploy.js binds pubkeys at deploy and mirrors them into the manifest,
+   simulator signs every reading ECDSA/P-256 over Prehashed-SHA256 with low-s
+   normalization (`cryptography` lib — note: `Prehashed` lives in
+   `hazmat.primitives.asymmetric.utils`). Gas ceiling raised to 1M/tx (solidity-fallback
+   P256 verify is ~250k gas/reading without RIP-7212).
+
+5. **Live verification** (all with device-signed readings): `DEMO_BREACH=0` → release
+   + NFT (30 clean evidence readings); `DEMO_BREACH=1` → tamper-resistant release,
+   compromised sensor's readings excluded from the gate; `DEMO_BREACH=2` → majority
+   refund. ML-DSA-44 evidence pack signed + verified against the on-chain commitment
+   in every scenario; tamper test still fails correctly.
+
+6. **Slither gate**: zero High/Medium in project contracts (`--filter-paths lib/
+   --fail-high`). New accepted findings documented: device-clock timestamp comparison,
+   constructor cyclomatic complexity, `cleanReadings` cache-array-length hint.
+
+7. **Docs**: README v0.4 claims-with-receipts (attestation rows with the exact digest
+   scheme), honest weaknesses rewritten (software-held device keys stated plainly,
+   RIP-7212 gas economics, deployer-controlled key registration), CHANGELOG 0.4.0,
+   this log. Evidence regenerated as `docs/evidence/evidence-v0.4.0.json`, head
+   pinned in README.
+
+## Deliberately deferred (v1.0)
+
+- Real ESP32 + ATECC608B end-to-end (chip-held keys; the demo only emulates them).
+- Device-key registration ceremony / manufacturing PKI.
+- On-chain PQ signature verification; ZK range proofs; agentic-payment mandates.

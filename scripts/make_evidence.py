@@ -146,9 +146,11 @@ def main() -> int:
         "claim": (
             f"All settlement rules hold: {summary.get('unit_tests', '?')} unit tests and "
             f"{summary.get('invariant_tests', '?')} invariants pass "
-            f"({summary.get('tests_passed', '?')} total), including "
-            "no-release-without-min-readings, all-or-nothing settlement, token "
-            "conservation, permissionless timeout refund, and ghost/on-chain state sync."
+            f"({summary.get('tests_passed', '?')} total), including the 2-of-3 panel "
+            "quorum verdict (one tampered sensor cannot kill the payment, a breached "
+            "majority refunds), no-release-without-min-readings, all-or-nothing "
+            "settlement, token conservation, permissionless timeout refund, and "
+            "ghost/on-chain state sync."
         ),
     })
 
@@ -181,8 +183,11 @@ def main() -> int:
         "findings_project_contracts": dict(own_counts),
         "accepted_findings": ACCEPTED_FINDINGS,
         "claim": (
-            "Zero unmitigated High/Medium findings in project contracts. The single High "
-            "finding is the documented Slither false positive in OpenZeppelin Math.mulDiv."
+            "Zero High/Medium findings in project contracts at the CI gate "
+            "(--filter-paths lib/ --fail-high). Residual Lows (timestamp-based "
+            "deadline, address(0) certificate sentinel) are documented as accepted "
+            "below; the OpenZeppelin Math.mulDiv 'incorrect-exp' High is the known "
+            "Slither false positive on intentional XOR."
         ),
     })
 

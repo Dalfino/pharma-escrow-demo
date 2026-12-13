@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command demo pipeline: node -> deploy -> simulate -> dashboard.
+# One-command demo pipeline: node -> deploy -> simulate -> evidence pack -> dashboard.
 #   scripts/demo.sh          headless: runs the full flow, then exits (CI-friendly)
 #   scripts/demo.sh --keep   interactive: keeps the dashboard server running (Ctrl+C stops)
 set -euo pipefail
@@ -8,11 +8,11 @@ cd "$(dirname "$0")/.."
 KEEP=0
 [ "${1:-}" = "--keep" ] && KEEP=1
 
-echo "== [1/5] dependencies =="
+echo "== [1/6] dependencies =="
 [ -d node_modules ] || npm install --no-audit --no-fund
 python3 -c "import web3" 2>/dev/null || pip install web3
 
-echo "== [2/5] starting local Hardhat node =="
+echo "== [2/6] starting local Hardhat node =="
 npx hardhat node > /tmp/hh-node.log 2>&1 &
 NODE_PID=$!
 cleanup() { kill "$NODE_PID" 2>/dev/null || true; [ -n "${SERVER_PID:-}" ] && kill "$SERVER_PID" 2>/dev/null || true; }
@@ -27,13 +27,17 @@ for i in $(seq 1 30); do
 done
 echo "node up (pid $NODE_PID)"
 
-echo "== [3/5] deploying contracts (writes deploy/latest.json) =="
+echo "== [3/6] deploying contracts (writes deploy/latest.json) =="
 npx hardhat run scripts/deploy.js --network localhost
 
-echo "== [4/5] simulating IoT trip (fast mode) =="
+echo "== [4/6] simulating 3-sensor panel trip (fast mode) =="
 DEMO_INTERVAL="${DEMO_INTERVAL:-1}" python3 scripts/simulate-iot.py
 
-echo "== [5/5] dashboard =="
+echo "== [5/6] ML-DSA evidence pack (sign + verify) =="
+python3 scripts/make_pack.py
+python3 scripts/verify_pack.py
+
+echo "== [6/6] dashboard =="
 python3 -m http.server 8080 --bind 127.0.0.1 > /dev/null 2>&1 &
 SERVER_PID=$!
 sleep 1

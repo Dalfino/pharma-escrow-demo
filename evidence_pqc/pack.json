@@ -1,0 +1,160 @@
+{
+  "schema": "escrow-evidence-pack/1",
+  "network": "localhost",
+  "chainId": "31337",
+  "escrow": "0xCf7Ed3AccA5a467e9e704C703E8D87F634fB0Fc9",
+  "escrowCommitment": "4c99a6d919c1e36bf84cebfaf97fb1aa509b975d8e8c936b9a9ff8c3574ecf44",
+  "verdict": "released-with-certificate",
+  "readings": [
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 7026,
+      "timestamp": 1797162929
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 4065,
+      "timestamp": 1797162930
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 7578,
+      "timestamp": 1797162931
+    },
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 3930,
+      "timestamp": 1797162932
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 3313,
+      "timestamp": 1797162933
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 4999,
+      "timestamp": 1797162934
+    },
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 6845,
+      "timestamp": 1797162935
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 2126,
+      "timestamp": 1797162936
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 6367,
+      "timestamp": 1797162937
+    },
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 7622,
+      "timestamp": 1797162938
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 4949,
+      "timestamp": 1797162939
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 7704,
+      "timestamp": 1797162940
+    },
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 7627,
+      "timestamp": 1797162941
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 5844,
+      "timestamp": 1797162942
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 5127,
+      "timestamp": 1797162943
+    },
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 5164,
+      "timestamp": 1797162944
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 7689,
+      "timestamp": 1797162945
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 6522,
+      "timestamp": 1797162946
+    },
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 5621,
+      "timestamp": 1797162947
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 7722,
+      "timestamp": 1797162948
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 8400,
+      "timestamp": 1797162949
+    },
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 2765,
+      "timestamp": 1797162950
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 2341,
+      "timestamp": 1797162951
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 5811,
+      "timestamp": 1797162952
+    },
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 3339,
+      "timestamp": 1797162953
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 2921,
+      "timestamp": 1797162954
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 6282,
+      "timestamp": 1797162955
+    },
+    {
+      "sensor": "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC",
+      "tempMilliC": 4587,
+      "timestamp": 1797162956
+    },
+    {
+      "sensor": "0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+      "tempMilliC": 7398,
+      "timestamp": 1797162957
+    },
+    {
+      "sensor": "0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65",
+      "tempMilliC": 7434,
+      "timestamp": 1797162958
+    }
+  ]
+}

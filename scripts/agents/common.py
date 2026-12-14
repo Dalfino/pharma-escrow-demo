@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Shared plumbing for the two scripted agents (v0.5 demo).
 
-Both agents use only what a real wallet user has: an unlocked account on the node
-(signing goes through eth_signTypedData_v4, transactions through eth_sendTransaction),
-the deployment manifest, and files dropped by the other side. Neither agent ever
-holds a private key. The EIP-712 hashing here is an independent implementation of
-the spec; every digest is cross-checked against the contract's own `mandateId` /
+Both agents use only what a real wallet user has: a signing key for their own
+account — an unlocked account on a dev node (eth_signTypedData_v4,
+eth_sendTransaction) or a local key from deploy/testnet-keys.json on a real
+network (scripts/txkit.py signs everything locally; nothing is handed to the
+RPC to sign) — plus the deployment manifest and files dropped by the other
+side. The EIP-712 hashing here is an independent implementation of the spec;
+every digest is cross-checked against the contract's own `mandateId` /
 `acceptanceDigest` views before anything is signed or submitted.
 
 Every agent command ends by printing one machine-readable line
@@ -16,10 +18,17 @@ which run_agents.py parses into the transcript (deploy/agents-transcript.json).
 import json
 import os
 import re
+import sys
+import time
 from pathlib import Path
 
 from eth_utils import keccak, to_checksum_address
 from web3 import Web3
+from web3.exceptions import ContractLogicError
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import txkit  # noqa: E402 — local key signing for non-dev chains
 
 try:  # web3 >= 7.x
     from web3.contract.base_contract import BaseContractFunction as _ContractMethod
@@ -139,7 +148,10 @@ def typed_message(primary: str, domain: dict, message: dict) -> dict:
 
 
 def sign_typed(chain: "Chain", account: str, primary: str, domain: dict, message: dict) -> bytes:
-    """Sign via the node's unlocked account (eth_signTypedData_v4), normalized to low-s."""
+    """Sign a typed message, normalized to low-s. Local keyset when available
+    (real networks), the node's eth_signTypedData_v4 on a dev chain."""
+    if txkit.key_for(account):
+        return txkit.sign_typed_local(typed_message(primary, domain, message), account)
     res = chain.w3.provider.make_request(
         "eth_signTypedData_v4", [account, json.dumps(typed_message(primary, domain, message))])
     if "error" in res:
@@ -170,7 +182,12 @@ class Chain:
         self.trip_verifier = contract("tripVerifier")
         self.buyer = to_checksum_address(m["accounts"]["buyer"])
         self.seller = to_checksum_address(m["accounts"]["seller"])
-        self.relay = to_checksum_address(self.w3.eth.accounts[3])  # stand-in MITM account
+        relay = m["accounts"].get("relay")
+        if not relay and self.w3.eth.accounts:  # dev chain: a spare unlocked account
+            relay = self.w3.eth.accounts[3]
+        if not relay:
+            raise SystemExit("no relay account — manifest needs accounts.relay on a real network")
+        self.relay = to_checksum_address(relay)  # stand-in MITM account
         self.chain_id = self.w3.eth.chain_id
 
     def now(self) -> int:
@@ -178,6 +195,8 @@ class Chain:
 
     def send(self, fn, sender: str):
         cf = _resolve(fn)
+        if txkit.key_for(sender):  # real network: sign locally, send raw
+            return txkit.send_with_key(self.w3, cf, sender)
         tx = cf.build_transaction({
             "from": sender,
             "nonce": self.w3.eth.get_transaction_count(sender),
@@ -189,15 +208,20 @@ class Chain:
 
     def would_revert(self, fn, sender: str) -> "str | None":
         """eth_call simulation: None if it would succeed, else a compact rejection
-        description (custom-error name, or the revert message)."""
+        description (custom-error name resolved from the contract ABI, or the
+        revert message)."""
         cf = _resolve(fn)
         try:
             cf.call({"from": sender})
             return None
-        except Exception as e:  # noqa: BLE001 — any RPC-level revert lands here
+        except ContractLogicError as e:  # noqa: BLE001 — any RPC-level revert lands here
+            data = getattr(e, "data", None) or str(e)
+            m = re.search(r"0x[0-9a-fA-F]{8}", str(data))
+            if m:  # custom error selector → name via the ABIs of our contracts
+                name = self._error_names().get(m.group(0).lower())
+                if name:
+                    return name
             text = str(e)
-            if not re.search(r"revert|custom error|VM Exception", text):
-                raise  # a programming error, not a chain rejection
             # matches both `custom error 'Name('` and escaped dict-repr variants
             m = re.search(r"custom error\s+\\{0,2}'{0,2}\s*([A-Za-z0-9_]+)\(", text)
             if m:
@@ -205,8 +229,27 @@ class Chain:
             m = re.search(r"execution reverted:?\s*(.+)", text)
             return (m.group(1) if m else text).strip()[:180]
 
+    def _error_names(self) -> dict:
+        """selector -> error name across every contract in the manifest."""
+        if not hasattr(self, "_err_names"):
+            names = {}
+            for c in (self.agent_escrow, self.trip_escrow, self.trip_verifier, self.token):
+                for item in c.abi:
+                    if item.get("type") != "error":
+                        continue
+                    types = ",".join(p.get("type", "") for p in item.get("inputs", []))
+                    names["0x" + keccak(text=f"{item['name']}({types})").hex()[:8]] = item["name"]
+            self._err_names = names
+        return self._err_names
+
     def warp(self, seconds: int) -> None:
-        self.w3.provider.make_request("evm_increaseTime", [seconds])
+        """Dev chain: shift time instantly. Real network: the seconds pass in
+        real time (the scenario windows are shortened via AGENTS_TESTNET=1)."""
+        res = self.w3.provider.make_request("evm_increaseTime", [seconds])
+        if "error" in res or "result" not in res:
+            print(f"  [time   ] not a dev chain — waiting {seconds} s in real time")
+            time.sleep(seconds)
+            return
         # eth_call runs against the last MINED block — mine one so the shifted
         # timestamp becomes visible to simulations and view calls
         self.w3.provider.make_request("evm_mine", [])

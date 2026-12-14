@@ -65,6 +65,18 @@ def sha256_hex(data: bytes) -> str:
     return "0x" + hashlib.sha256(data).hexdigest()
 
 
+# AGENTS_TESTNET=1: on a real network there is no evm_increaseTime — the warp
+# fallback waits in real time, so every scenario window shrinks to seconds.
+TESTNET = os.environ.get("AGENTS_TESTNET") == "1"
+W = {
+    "review": 90 if TESTNET else 600,
+    "short": 90 if TESTNET else 300,
+    "expiry": 90 if TESTNET else 120,
+    "trip": 300 if TESTNET else 600,
+    "mid": 120 if TESTNET else 600,
+}
+
+
 class Runner:
     def __init__(self, chain: Chain):
         self.chain = chain
@@ -217,7 +229,7 @@ def scenario_acceptance(run: Runner) -> None:
     chain, steps = run.chain, []
     offer_path = OFFER_DIR / "dossier.offer.json"
     b = run.agent("buyer", "buyer_agent.py", "mandate", "--offer", str(offer_path),
-                  "--review-window", "600")
+                  "--review-window", str(W["review"]))
     steps.append({"actor": "buyer", **b})
     s = run.agent("seller", "seller_agent.py", "deliver", "--mandate", b["path"],
                   "--artifact", str(OFFER_DIR / "dossier-good.json"))
@@ -248,14 +260,14 @@ def scenario_acceptance(run: Runner) -> None:
 def scenario_silent_buyer(run: Runner) -> None:
     chain, steps = run.chain, []
     b = run.agent("buyer", "buyer_agent.py", "mandate", "--offer",
-                  str(OFFER_DIR / "dossier.offer.json"), "--review-window", "300")
+                  str(OFFER_DIR / "dossier.offer.json"), "--review-window", str(W["short"]))
     steps.append({"actor": "buyer", **b})
     s = run.agent("seller", "seller_agent.py", "deliver", "--mandate", b["path"],
                   "--artifact", str(OFFER_DIR / "dossier-good.json"))
     steps.append({"actor": "seller", **s})
-    steps.append(run.step("world", text="the buyer's agent goes offline (simulated outage) — "
-                                        "nobody watches the 300 s window", action="outage"))
-    chain.warp(302)
+    steps.append(run.step("world", text=f"the buyer's agent goes offline (simulated outage) — "
+                                        f"nobody watches the {W['short']} s window", action="outage"))
+    chain.warp(W["short"] + 2)
     c = run.agent("seller", "seller_agent.py", "claim", "--mandate", b["path"])
     steps.append({"actor": "seller", **c})
     w = run.agent("buyer", "buyer_agent.py", "review", "--mandate", b["path"])
@@ -273,7 +285,7 @@ def scenario_silent_buyer(run: Runner) -> None:
 def scenario_rejection(run: Runner) -> None:
     chain, steps = run.chain, []
     b = run.agent("buyer", "buyer_agent.py", "mandate", "--offer",
-                  str(OFFER_DIR / "dossier.offer.json"), "--review-window", "600")
+                  str(OFFER_DIR / "dossier.offer.json"), "--review-window", str(W["review"]))
     steps.append({"actor": "buyer", **b})
     # the seller ships the WRONG dossier (one excursion — fails the buyer's policy)
     s = run.agent("seller", "seller_agent.py", "deliver", "--mandate", b["path"],
@@ -296,7 +308,7 @@ def scenario_rejection(run: Runner) -> None:
 def scenario_tamper_expiry(run: Runner) -> None:
     chain, steps = run.chain, []
     b = run.agent("buyer", "buyer_agent.py", "mandate", "--offer",
-                  str(OFFER_DIR / "qc-report-key.offer.json"), "--expiry", "120")
+                  str(OFFER_DIR / "qc-report-key.offer.json"), "--expiry", str(W["expiry"]))
     steps.append({"actor": "buyer", **b})
     mandate_path = b["path"]
     bogus = _bogus_key(run)
@@ -305,7 +317,7 @@ def scenario_tamper_expiry(run: Runner) -> None:
     steps.append({"actor": "seller", **w})
     steps.append(run.step("world", text="funds are FROZEN in the escrow — no proof, no "
                                         "withdrawal by anyone", action="frozen"))
-    chain.warp(121)
+    chain.warp(W["expiry"] + 1)
     mandate_id = json.loads(Path(mandate_path).read_text())["mandateId"]
     real_key = bytes.fromhex((AGENTS_DIR / "seller" / "qc-report.key").read_text().strip())
     late = chain.would_revert(
@@ -339,7 +351,7 @@ def scenario_attested_trip(run: Runner, trip_state: str) -> None:
     verifier = chain.trip_verifier.address
     b = run.agent("buyer", "buyer_agent.py", "mandate", "--offer",
                   str(OFFER_DIR / "trip-invoice.offer.json"), "--verifier", verifier,
-                  "--expiry", "600")
+                  "--expiry", str(W["trip"]))
     steps.append({"actor": "buyer", **b})
     f = run.agent("seller", "seller_agent.py", "prove", "--mandate", b["path"],
                   "--commitment", "0x" + "00" * 31 + "01")
@@ -348,7 +360,7 @@ def scenario_attested_trip(run: Runner, trip_state: str) -> None:
     steps.append({"actor": "seller", **s})
     paid = s.get("verdict") == "paid"
     if not paid:  # e.g. AGENTS_TRIP_BREACH=2: the trip itself failed the verdict
-        chain.warp(601)
+        chain.warp(W["trip"] + 1)
         r = run.agent("buyer", "buyer_agent.py", "refund", "--mandate", b["path"])
         steps.append({"actor": "buyer", **r})
     ok = f.get("verdict") == "rejected" and (paid or r.get("status") == "Refunded")
@@ -369,11 +381,11 @@ def scenario_replay(run: Runner) -> None:
     verifier = chain.trip_verifier.address
     b = run.agent("buyer", "buyer_agent.py", "mandate", "--offer",
                   str(OFFER_DIR / "trip-invoice.offer.json"), "--verifier", verifier,
-                  "--expiry", "600")
+                  "--expiry", str(W["mid"]))
     steps.append({"actor": "buyer", **b})
     s = run.agent("seller", "seller_agent.py", "prove", "--mandate", b["path"], "--trip")
     steps.append({"actor": "seller", **s})
-    chain.warp(601)  # nobody can deliver: fast-forward past the mandate expiry
+    chain.warp(W["mid"] + 1)  # nobody can deliver: fast-forward past the mandate expiry
     r = run.agent("buyer", "buyer_agent.py", "refund", "--mandate", b["path"])
     steps.append({"actor": "buyer", **r})
     ok = s.get("verdict") == "rejected" and r.get("status") == "Refunded"

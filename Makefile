@@ -12,6 +12,11 @@ verify:
 agents:
 	bash scripts/agents.sh
 
+## Sepolia end-to-end: deploy + Sourcify verify + agent suite on the live chain
+## (needs .env: SEPOLIA_RPC_URL + a funded throwaway SEPOLIA_PRIVATE_KEY)
+testnet:
+	bash scripts/testnet.sh
+
 ## Foundry unit + invariant tests
 test:
 	forge test

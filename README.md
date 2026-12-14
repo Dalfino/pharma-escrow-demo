@@ -114,15 +114,27 @@ Other commands: `make test` (Foundry suite) · `make verify` (headless end-to-en
 
 ## Sepolia (extra, not the default path)
 
-The demo is fully local and needs nothing but Foundry. Sepolia deployment is available
-for the resume line, and requires a funded throwaway key:
+The demo is fully local and needs nothing but Foundry. On Sepolia the same stack runs
+for real: **every signature is made locally** (the agents hold a generated keyset,
+`deploy/testnet-keys.json`, gitignored — nothing is ever handed to the RPC to sign),
+fees are EIP-1559, and the settlement token by default is a **clearly-labeled demo
+MockUSDC** (`mUSDC`, publicly mintable — set `TOKEN_ADDRESS` for real USDC). Requires
+a funded **throwaway** key as the deployer (it tops the agent accounts up with gas
+money, `FUND_ETH` per account):
 
 ```bash
 cp .env.example .env    # set SEPOLIA_RPC_URL + SEPOLIA_PRIVATE_KEY
-npx hardhat run scripts/deploy.js --network sepolia
+make testnet            # deploy → keyless Sourcify verification → seven agent scenarios
 ```
 
-Settles in Circle's Sepolia USDC (override with `TOKEN_ADDRESS`). Never use a mainnet key.
+`make testnet` runs `scripts/testnet.sh`: deploy with key-based signing (re-run reuses
+the live deployment unless `REDEPLOY=1`), **Sourcify verification without any API key**
+(`scripts/verify_sourcify.py`, standard-JSON + creator tx hash), then the full agent
+suite against the live contracts. Two things differ from the local demo by necessity:
+time travel does not exist on a real chain (`AGENTS_TESTNET=1` shrinks every scenario
+window and the waits pass in real time), and the deployed `ColdChainEscrow`'s buyer is
+the buyer keyset account — the buyer's wallet deploys their own escrow. Never use a
+mainnet key.
 
 ## The contract, in one paragraph
 

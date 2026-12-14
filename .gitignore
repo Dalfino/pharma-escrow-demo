@@ -15,3 +15,5 @@ evidence_pqc/pack.canonical.bin
 evidence_pqc/pack.sig.raw
 scripts/__pycache__/
 __pycache__/
+
+deploy/testnet-keys.json

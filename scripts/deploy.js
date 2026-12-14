@@ -15,13 +15,74 @@ const path = require("path");
  *
  * Networks:
  *  - localhost (default demo): deploys MockUSDC, mints 10k USDC to the buyer.
- *  - sepolia: uses TOKEN_ADDRESS from .env (defaults to Circle's Sepolia USDC),
- *    deploys ComplianceCertificate + ColdChainEscrow. Requires a funded key.
+ *  - sepolia: deploys the same stack for real. Accounts come from a generated
+ *    keyset (deploy/testnet-keys.json, gitignored — created once, reused after);
+ *    the funded SEPOLIA_PRIVATE_KEY from .env is the deployer and tops the
+ *    agent/sensor accounts up with gas money. Settlement token defaults to a
+ *    clearly-labeled MockUSDC (deployer-minted demo token); set TOKEN_ADDRESS
+ *    to settle in real USDC instead. Re-run reuses deploy/latest.json unless
+ *    REDEPLOY=1.
  */
+const KEYSET_PATH = path.join(__dirname, "..", "deploy", "testnet-keys.json");
+const FUND_ETH = process.env.FUND_ETH || "0.05"; // gas money per testnet account
+
+function ensureKeyset() {
+  if (fs.existsSync(KEYSET_PATH)) return JSON.parse(fs.readFileSync(KEYSET_PATH, "utf8"));
+  const names = ["buyer", "seller", "sensor1", "sensor2", "sensor3", "relay"];
+  const accounts = {};
+  for (const n of names) {
+    const w = hre.ethers.Wallet.createRandom();
+    accounts[n] = { address: w.address, privateKey: w.privateKey };
+  }
+  delete accounts.relay.privateKey; // the MITM only eth_calls — never signs, never funds
+  const ks = { generatedAt: new Date().toISOString(), chainId: null, accounts };
+  fs.mkdirSync(path.dirname(KEYSET_PATH), { recursive: true });
+  fs.writeFileSync(KEYSET_PATH, JSON.stringify(ks, null, 2));
+  console.log("Generated fresh agent keyset:", path.relative(process.cwd(), KEYSET_PATH));
+  return ks;
+}
+
 async function main() {
-  const [buyer, seller, sensor1, sensor2, sensor3] = await hre.ethers.getSigners();
   const network = hre.network.name;
   const chainId = (await hre.ethers.provider.getNetwork()).chainId;
+
+  // idempotence: a re-run on the same chain reuses the live deployment
+  const manifestPath = path.join(__dirname, "..", "deploy", "latest.json");
+  if (network === "sepolia" && fs.existsSync(manifestPath) && process.env.REDEPLOY !== "1") {
+    const prev = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
+    if (prev.network === "sepolia" && prev.chainId === chainId.toString()) {
+      console.log(`Reusing live sepolia deployment (chain ${prev.chainId}) — REDEPLOY=1 to force a fresh one`);
+      return;
+    }
+  }
+
+  const [deployer] = await hre.ethers.getSigners();
+  let buyer, seller, sensor1, sensor2, sensor3;
+  let keyset = null; // sepolia agent keyset — the buyer's wallet deploys the trip escrow
+
+  if (network === "sepolia") {
+    const ks = ensureKeyset();
+    keyset = ks;
+    if (ks.chainId !== chainId.toString()) {
+      ks.chainId = chainId.toString();
+      fs.writeFileSync(KEYSET_PATH, JSON.stringify(ks, null, 2));
+    }
+    ({ buyer, seller, sensor1, sensor2, sensor3 } = Object.fromEntries(
+      Object.entries(ks.accounts).map(([n, a]) => [n, { address: a.address }])));
+    // gas money for the accounts that send transactions (relay only eth_calls)
+    const fundWei = hre.ethers.parseEther(FUND_ETH);
+    for (const [name, acct] of Object.entries(ks.accounts)) {
+      if (!acct.privateKey) continue;
+      const bal = await hre.ethers.provider.getBalance(acct.address);
+      if (bal < fundWei / 10n) {
+        const tx = await deployer.sendTransaction({ to: acct.address, value: fundWei });
+        await tx.wait();
+        console.log(`Funded ${name} (${acct.address}) with ${FUND_ETH} ETH: ${tx.hash}`);
+      }
+    }
+  } else {
+    [buyer, seller, sensor1, sensor2, sensor3] = await hre.ethers.getSigners();
+  }
 
   const MIN_READINGS = 10;
   const MAX_TRIP_DURATION = 7 * 24 * 60 * 60; // 7 days cap on startTrip durations
@@ -42,18 +103,31 @@ async function main() {
   // ---- settlement token ----
   let tokenAddress = process.env.TOKEN_ADDRESS;
   let token;
+  let tokenKind;
   if (network === "localhost" || network === "hardhat") {
     token = await hre.ethers.getContractFactory("MockUSDC").then((f) =>
       f.deploy("Mock USDC", "USDC", 6));
     await token.waitForDeployment();
     tokenAddress = await token.getAddress();
     await token.mint(buyer.address, hre.ethers.parseUnits("10000", 6)); // demo faucet
+    tokenKind = "mock";
     console.log("MockUSDC deployed:", tokenAddress, "(minted 10,000 USDC to buyer)");
+  } else if (network === "sepolia" && !tokenAddress) {
+    // demo token: publicly mintable MockUSDC, clearly labeled — a real-network run
+    // without an already-funded USDC balance. Set TOKEN_ADDRESS for real USDC.
+    token = await hre.ethers.getContractFactory("MockUSDC").then((f) =>
+      f.deploy("Demo USDC (pharma-escrow demo)", "mUSDC", 6));
+    await token.waitForDeployment();
+    tokenAddress = await token.getAddress();
+    tokenKind = "mock";
+    await token.mint(buyer.address, hre.ethers.parseUnits("10000", 6));
+    console.log("MockUSDC (DEMO TOKEN) deployed:", tokenAddress, "(minted 10,000 mUSDC to buyer)");
   } else {
     if (!tokenAddress) {
       throw new Error("TOKEN_ADDRESS not set for network " + network);
     }
-    console.log("Using existing USDC:", tokenAddress);
+    tokenKind = process.env.TOKEN_KIND || "usdc";
+    console.log("Using existing token:", tokenAddress, `(${tokenKind})`);
   }
   const tokenContract = await hre.ethers.getContractAt("MockUSDC", tokenAddress);
 
@@ -63,8 +137,14 @@ async function main() {
   await cert.waitForDeployment();
   const certAddress = await cert.getAddress();
 
+  // ColdChainEscrow.buyer is the constructor sender: on a real network the
+  // BUYER's wallet deploys it (the funded deployer only pays for the rest).
+  const escrowSender = keyset
+    ? new hre.ethers.Wallet(keyset.accounts.buyer.privateKey, hre.ethers.provider)
+    : buyer;
   const escrow = await hre.ethers.getContractFactory("ColdChainEscrow")
-    .then((f) => f.deploy(tokenAddress, seller.address, PANEL, devices, certAddress, MIN_READINGS, MAX_TRIP_DURATION));
+    .then((f) => f.connect(escrowSender)
+      .deploy(tokenAddress, seller.address, PANEL, devices, certAddress, MIN_READINGS, MAX_TRIP_DURATION));
   await escrow.waitForDeployment();
   const escrowAddress = await escrow.getAddress();
 
@@ -91,9 +171,11 @@ async function main() {
   console.log("ColdChainTripVerifier deployed to:", tripVerifierAddress);
 
   // ---- write the shared manifest ----
+  const creatorTx = (c) => c.deploymentTransaction()?.hash || null;
   const manifest = {
     network,
     chainId: chainId.toString(),
+    tokenKind,
     deployedAt: new Date().toISOString(),
     minReadings: MIN_READINGS,
     maxTripDuration: MAX_TRIP_DURATION,
@@ -101,16 +183,22 @@ async function main() {
       buyer: buyer.address,
       seller: seller.address,
       oracles: PANEL,
+      relay: process.env.RELAY_ADDRESS || undefined,
     },
     devices: devicesJson.devices.map((d) => ({ index: d.index, qxHex: d.qxHex, qyHex: d.qyHex })),
     contracts: {
-      escrow: { address: escrowAddress, abi: JSON.parse(escrow.interface.formatJson()) },
-      certificate: { address: certAddress, abi: JSON.parse(cert.interface.formatJson()) },
-      token: { address: tokenAddress, abi: JSON.parse(tokenContract.interface.formatJson()) },
-      agentEscrow: { address: agentEscrowAddress, abi: JSON.parse(agentEscrow.interface.formatJson()) },
-      tripVerifier: { address: tripVerifierAddress, abi: JSON.parse(tripVerifier.interface.formatJson()) },
+      escrow: { address: escrowAddress, creatorTx: creatorTx(escrow), abi: JSON.parse(escrow.interface.formatJson()) },
+      certificate: { address: certAddress, creatorTx: creatorTx(cert), abi: JSON.parse(cert.interface.formatJson()) },
+      token: { address: tokenAddress, creatorTx: token ? creatorTx(token) : null, abi: JSON.parse(tokenContract.interface.formatJson()) },
+      agentEscrow: { address: agentEscrowAddress, creatorTx: creatorTx(agentEscrow), abi: JSON.parse(agentEscrow.interface.formatJson()) },
+      tripVerifier: { address: tripVerifierAddress, creatorTx: creatorTx(tripVerifier), abi: JSON.parse(tripVerifier.interface.formatJson()) },
     },
   };
+  // on sepolia the keyset carries the relay address (no key — it only eth_calls)
+  if (network === "sepolia") {
+    const ks = JSON.parse(fs.readFileSync(KEYSET_PATH, "utf8"));
+    manifest.accounts.relay = ks.accounts.relay.address;
+  }
   const outDir = path.join(__dirname, "..", "deploy");
   fs.mkdirSync(outDir, { recursive: true });
   fs.writeFileSync(path.join(outDir, "latest.json"), JSON.stringify(manifest, null, 2));

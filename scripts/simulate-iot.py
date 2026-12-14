@@ -29,6 +29,7 @@ import hashlib
 import json
 import os
 import random
+import sys
 import time
 from pathlib import Path
 
@@ -39,6 +40,8 @@ from cryptography.hazmat.primitives.asymmetric.utils import Prehashed, decode_ds
 from cryptography.hazmat.primitives import hashes
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "scripts"))
+import txkit  # noqa: E402 — local key signing for non-dev chains
 MANIFEST_PATH = ROOT / "deploy" / "latest.json"
 DEVICES_PATH = ROOT / "devices.json"
 
@@ -70,7 +73,7 @@ sensors = manifest["accounts"]["oracles"]
 device_keys = [
     ec.derive_private_key(int(d["privHex"], 16), ec.SECP256R1()) for d in devices
 ]
-buyer = w3.eth.accounts[0]  # deployer = buyer (contract constructor sender)
+buyer = manifest["accounts"]["buyer"]  # the deployer funds + starts the trip
 print(f"Network: {manifest['network']} (chain {manifest['chainId']})")
 print(f"Escrow:  {manifest['contracts']['escrow']['address']}")
 print(f"Panel:   {', '.join(sensors)} (each device-attested, P-256)")
@@ -78,11 +81,14 @@ print(f"Buyer:   {buyer}")
 
 
 def send(build_fn, from_addr):
-    """Unlocked-account call (the Hardhat node auto-signs for its accounts)."""
+    """Sign for the sender: local keyset on a real network, unlocked account on
+    the dev node. P256 solidity-fallback verification is gas-heavy."""
+    if txkit.key_for(from_addr):
+        return txkit.send_with_key(w3, build_fn, from_addr)
     tx = build_fn().build_transaction({
         "from": from_addr,
         "nonce": w3.eth.get_transaction_count(from_addr),
-        "gas": 1_000_000,  # P256 solidity-fallback verification is gas-heavy
+        "gas": 1_000_000,
         "gasPrice": w3.to_wei("20", "gwei"),
     })
     return w3.eth.wait_for_transaction_receipt(w3.eth.send_transaction(tx))

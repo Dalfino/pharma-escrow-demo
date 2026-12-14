@@ -99,7 +99,8 @@ def verify_contract(name: str, entry: dict, only: str) -> bool:
         print(f"  {name}: HTTP {e.code} — {detail}")
         return False
     if res.get("verificationId"):
-        for _ in range(30):
+        # Sourcify's queue can take minutes per contract — poll up to ~8 min
+        for i in range(160):
             job = get(f"{API}/verify/{res['verificationId']}")
             status = job.get("status")
             if status in ("exact", "partial"):
@@ -108,8 +109,10 @@ def verify_contract(name: str, entry: dict, only: str) -> bool:
             if status in ("failed", "invalid"):
                 print(f"  {name}: verification failed — {json.dumps(job.get('error') or job)[:300]}")
                 return False
-            time.sleep(2)
-        print(f"  {name}: timed out polling the verification job")
+            time.sleep(3)
+            if i % 20 == 19:
+                print(f"  {name}: still in the verification queue…")
+        print(f"  {name}: timed out polling the verification job — rerun scripts/verify_sourcify.py later")
         return False
     # already verified / other statuses
     status = res.get("status") or res.get("error")

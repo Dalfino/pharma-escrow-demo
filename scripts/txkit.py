@@ -103,6 +103,8 @@ def send_with_key(w3: Web3, build_fn, from_addr: str) -> "object":
     }
     gas = None
     for attempt in range(3):
+        if attempt > 0:  # refetch nonce: a load-balanced RPC can serve stale state
+            base["nonce"] = w3.eth.get_transaction_count(from_addr, "pending")
         tx = build_fn.build_transaction({**base, **({"gas": gas} if gas else {})})
         signed = Account.sign_transaction(tx, private_key=key)
         try:

@@ -80,6 +80,42 @@ async function main() {
   }
 
   const [deployer] = await hre.ethers.getSigners();
+
+  // publicnode-style load balancers occasionally serve a stale nonce or a fee
+  // estimate under the current base fee — the node then rejects the follow-up
+  // send with "replacement transaction underpriced". Retry with fresh state;
+  // every rejected send costs nothing (it never entered the mempool), and a
+  // higher-fee resend with the same nonce replaces a stuck one cleanly.
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const retriable = (e) =>
+    /replacement|underpriced|nonce|429|rate limit|timeout|too many/i
+      .test(String(e?.error?.message || e?.reason || e?.message || e));
+  async function deployRobust(factory, ...args) {
+    for (let i = 1; i <= 4; i++) {
+      const c = await factory.deploy(...args);
+      try {
+        await c.waitForDeployment();
+        return c;
+      } catch (e) {
+        if (i === 4 || !retriable(e)) throw e;
+        console.log(`  [deploy ] RPC hiccup (${String(e?.message || e).slice(0, 70)}) — retry ${i}/4`);
+        await sleep(4000);
+      }
+    }
+  }
+  async function sendRobust(to, value) {
+    for (let i = 1; i <= 4; i++) {
+      try {
+        const tx = await deployer.sendTransaction({ to, value });
+        await tx.wait();
+        return tx;
+      } catch (e) {
+        if (i === 4 || !retriable(e)) throw e;
+        console.log(`  [fund   ] RPC hiccup (${String(e?.message || e).slice(0, 70)}) — retry ${i}/4`);
+        await sleep(4000);
+      }
+    }
+  }
   let buyer, seller, sensor1, sensor2, sensor3;
   let keyset = null; // sepolia agent keyset — the buyer's wallet deploys the trip escrow
 
@@ -98,8 +134,7 @@ async function main() {
       if (!acct.privateKey) continue;
       const bal = await hre.ethers.provider.getBalance(acct.address);
       if (bal < fundWei / 10n) {
-        const tx = await deployer.sendTransaction({ to: acct.address, value: fundWei });
-        await tx.wait();
+        const tx = await sendRobust(acct.address, fundWei);
         console.log(`Funded ${name} (${acct.address}) with ${FUND_ETH} ETH: ${tx.hash}`);
       }
     }
@@ -133,7 +168,7 @@ async function main() {
   let tokenKind;
   if (network === "localhost" || network === "hardhat") {
     token = await hre.ethers.getContractFactory("MockUSDC").then((f) =>
-      f.deploy("Mock USDC", "USDC", 6));
+      deployRobust(f, "Mock USDC", "USDC", 6));
     await token.waitForDeployment();
     tokenAddress = await token.getAddress();
     await token.mint(buyer.address, hre.ethers.parseUnits("10000", 6)); // demo faucet
@@ -143,7 +178,7 @@ async function main() {
     // demo token: publicly mintable MockUSDC, clearly labeled — a real-network run
     // without an already-funded USDC balance. Set TOKEN_ADDRESS for real USDC.
     token = await hre.ethers.getContractFactory("MockUSDC").then((f) =>
-      f.deploy("Demo USDC (pharma-escrow demo)", "mUSDC", 6));
+      deployRobust(f, "Demo USDC (pharma-escrow demo)", "mUSDC", 6));
     await token.waitForDeployment();
     tokenAddress = await token.getAddress();
     tokenKind = "mock";
@@ -164,7 +199,7 @@ async function main() {
     console.log("NOTE: certificate metadata base URI is a placeholder — set CERT_BASE_URI for a live chain");
   }
   const cert = await hre.ethers.getContractFactory("ComplianceCertificate")
-    .then((f) => f.deploy(CERT_BASE_URI));
+    .then((f) => deployRobust(f, CERT_BASE_URI)));
   await cert.waitForDeployment();
   const certAddress = await cert.getAddress();
 
@@ -175,7 +210,7 @@ async function main() {
     : buyer;
   const escrow = await hre.ethers.getContractFactory("ColdChainEscrow")
     .then((f) => f.connect(escrowSender)
-      .deploy(tokenAddress, seller.address, PANEL, devices, certAddress, MIN_READINGS, MAX_TRIP_DURATION));
+      deployRobust(f, tokenAddress, seller.address, PANEL, devices, certAddress, MIN_READINGS, MAX_TRIP_DURATION));
   await escrow.waitForDeployment();
   const escrowAddress = await escrow.getAddress();
 
@@ -190,11 +225,11 @@ async function main() {
   // ---- v0.5: signed-mandate escrow + cold-chain verifier adapter ----
   // AgentEscrow is token-agnostic; the adapter lets a Verifier-mode mandate use
   // the trip escrow above as objective delivery proof (one trip settles one mandate).
-  const agentEscrow = await hre.ethers.getContractFactory("AgentEscrow").then((f) => f.deploy());
+  const agentEscrow = await hre.ethers.getContractFactory("AgentEscrow").then((f) => deployRobust(f));
   await agentEscrow.waitForDeployment();
   const agentEscrowAddress = await agentEscrow.getAddress();
   const tripVerifier = await hre.ethers.getContractFactory("ColdChainTripVerifier")
-    .then((f) => f.deploy(agentEscrowAddress, escrowAddress));
+    .then((f) => deployRobust(f, agentEscrowAddress, escrowAddress)));
   await tripVerifier.waitForDeployment();
   const tripVerifierAddress = await tripVerifier.getAddress();
   console.log("AgentEscrow deployed to:", agentEscrowAddress,

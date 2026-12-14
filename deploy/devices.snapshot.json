@@ -1,0 +1,23 @@
+{
+  "schema": "device-keys/1",
+  "devices": [
+    {
+      "index": 0,
+      "privHex": "55c3a2e3b8a1021070fa7dd2ff4a00aa8b5ee4de5330a9ce5f5b28356a292514",
+      "qxHex": "d385c79e8fe12ee28d089dc7f6c4df96a60f0eadacd5659405e829105b130558",
+      "qyHex": "e203375f0af9fea83056ab13285e8b3135c3d8f12af7eb1e55300a9b9d8d16bb"
+    },
+    {
+      "index": 1,
+      "privHex": "ae7ed49ffdcecf7b7ef1547d971f29c6490235feecaa2baa518010aeaefc98bc",
+      "qxHex": "e31e5d0fe5e80bb6291bb01e869a4f506ab1a7672a93ecf38eb34cfd7bc7d5cc",
+      "qyHex": "be598edceb60c288ae4aa39de0351b977fdc948a4ca3e8aae863a3ca924993ab"
+    },
+    {
+      "index": 2,
+      "privHex": "95e1f6bd6ea7c1b79987e8586bfdae86d62c0a2d027475debeec0b3d1a862365",
+      "qxHex": "55fa4bc9d04a508c5b8b8d6072dcd2d09949523d1eeba229e0208e5fd838ec83",
+      "qyHex": "441ad6eaafe446872bda66f84891af147bd69990a922050611f881daa2caa7d7"
+    }
+  ]
+}

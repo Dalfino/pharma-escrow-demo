@@ -24,7 +24,11 @@ const path = require("path");
  *    REDEPLOY=1.
  */
 const KEYSET_PATH = path.join(__dirname, "..", "deploy", "testnet-keys.json");
-const FUND_ETH = process.env.FUND_ETH || "0.05"; // gas money per testnet account
+const DEVICES_PATH = path.join(__dirname, "..", "devices.json");
+const FUND_ETH = process.env.FUND_ETH || "0.15"; // gas money per testnet account
+// why 0.15: a recordTemperature costs ~0.9M gas (solidity P256 fallback — no
+// precompile on Ethereum), x 4 readings per sensor; at 30 gwei that is ~0.11 ETH
+// per sensor, plus the agent scenario txs. Mine/bridge at least 1 SepETH total.
 
 function ensureKeyset() {
   if (fs.existsSync(KEYSET_PATH)) return JSON.parse(fs.readFileSync(KEYSET_PATH, "utf8"));
@@ -51,7 +55,26 @@ async function main() {
   if (network === "sepolia" && fs.existsSync(manifestPath) && process.env.REDEPLOY !== "1") {
     const prev = JSON.parse(fs.readFileSync(manifestPath, "utf8"));
     if (prev.network === "sepolia" && prev.chainId === chainId.toString()) {
-      console.log(`Reusing live sepolia deployment (chain ${prev.chainId}) — REDEPLOY=1 to force a fresh one`);
+      // the live escrow binds the P-256 keys and accounts that existed AT DEPLOY —
+      // a regenerated devices.json or keyset would sign readings/mandates the
+      // chain rejects (BadDeviceSignature / InvalidMandateSignature)
+      const eq = (a, b) => JSON.stringify((a || []).map(String).map(s => s.toLowerCase()))
+                        === JSON.stringify((b || []).map(String).map(s => s.toLowerCase()));
+      if (!fs.existsSync(DEVICES_PATH)) {
+        throw new Error(`devices.json is missing but the live deployment (deployed ${prev.deployedAt}) bound keys from it — restore devices.json (snapshot: deploy/devices.snapshot.json) or set REDEPLOY=1`);
+      }
+      const regen = JSON.parse(fs.readFileSync(DEVICES_PATH, "utf8")).devices.map(d => d.qxHex);
+      if (!eq(regen, prev.devices.map(d => d.qxHex))) {
+        throw new Error("devices.json keys differ from the keys bound in the live deployment — restore the original devices.json or set REDEPLOY=1 (redeploys and re-binds everything)");
+      }
+      if (fs.existsSync(KEYSET_PATH)) {
+        const ks = JSON.parse(fs.readFileSync(KEYSET_PATH, "utf8"));
+        const drift = ["buyer", "seller"].filter(n => prev.accounts[n].toLowerCase() !== ks.accounts[n].address.toLowerCase());
+        if (drift.length) {
+          throw new Error(`testnet-keys.json ${drift.join("/")} address differ(s) from the live deployment — restore the original keyset or set REDEPLOY=1`);
+        }
+      }
+      console.log(`Reusing live sepolia deployment (chain ${prev.chainId}, deployed ${prev.deployedAt}) — REDEPLOY=1 to force a fresh one`);
       return;
     }
   }
@@ -89,7 +112,7 @@ async function main() {
   const PANEL = [sensor1.address, sensor2.address, sensor3.address];
 
   // ---- device public keys (one per sensor, same order) ----
-  const devicesPath = path.join(__dirname, "..", "devices.json");
+  const devicesPath = DEVICES_PATH;
   if (!fs.existsSync(devicesPath)) {
     throw new Error("devices.json not found — run `python3 scripts/gen_device_keys.py` first");
   }
@@ -99,6 +122,10 @@ async function main() {
     qx: "0x" + devicesJson.devices[i].qxHex,
     qy: "0x" + devicesJson.devices[i].qyHex,
   }));
+
+  // recoverable deployment artifacts: devices.json is gitignored and its keys
+  // are now bound on-chain — snapshot it next to the manifest
+  fs.copyFileSync(DEVICES_PATH, path.join(__dirname, "..", "deploy", "devices.snapshot.json"));
 
   // ---- settlement token ----
   let tokenAddress = process.env.TOKEN_ADDRESS;
@@ -132,8 +159,12 @@ async function main() {
   const tokenContract = await hre.ethers.getContractAt("MockUSDC", tokenAddress);
 
   // ---- certificate + escrow ----
+  const CERT_BASE_URI = process.env.CERT_BASE_URI || "https://pharma-escrow-demo.example/cert/";
+  if (CERT_BASE_URI.includes(".example")) {
+    console.log("NOTE: certificate metadata base URI is a placeholder — set CERT_BASE_URI for a live chain");
+  }
   const cert = await hre.ethers.getContractFactory("ComplianceCertificate")
-    .then((f) => f.deploy("https://pharma-escrow-demo.example/cert/"));
+    .then((f) => f.deploy(CERT_BASE_URI));
   await cert.waitForDeployment();
   const certAddress = await cert.getAddress();
 

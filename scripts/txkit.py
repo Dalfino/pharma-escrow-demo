@@ -28,6 +28,8 @@ KEYSET_PATH = Path(os.environ.get("TESTNET_KEYS", str(ROOT / "deploy" / "testnet
 
 # politeness between raw sends on shared RPC endpoints
 TX_PAUSE = float(os.environ.get("TX_PAUSE", "0.25"))
+# bounded receipt wait before a replace-by-fee resend (public RPCs drop txs)
+TX_WAIT_TIMEOUT = int(os.environ.get("TX_WAIT_TIMEOUT", "120"))
 
 _keyset: "dict[str, str] | None" = None
 
@@ -82,9 +84,13 @@ def send_with_key(w3: Web3, build_fn, from_addr: str) -> "object":
     """Build, locally sign and send a transaction; wait for the receipt.
 
     `build_fn` is a zero-arg thunk returning a web3 ContractFunction. Fees are
-    EIP-1559, filled by web3 from the node; a single gas-shortfall retry at 2x
-    covers estimate-vs-execution drift on busy blocks.
+    EIP-1559, filled by web3 from the node. Recovery paths for shared public
+    RPCs: gas shortfall → resend at 2x gas; HTTP 429 → back off and resend;
+    stuck/dropped tx → one replace-by-fee resend at +25% (same nonce), then
+    give up loudly. A receipt wait is always bounded — never an infinite poll.
     """
+    from web3.exceptions import TimeExhausted  # noqa: PLC0415 — local to the recovery path
+
     key = key_for(from_addr)
     if not key:
         raise SystemExit(f"no local key for {from_addr} in {KEYSET_PATH.name}")
@@ -96,19 +102,31 @@ def send_with_key(w3: Web3, build_fn, from_addr: str) -> "object":
         "chainId": w3.eth.chain_id,
     }
     gas = None
-    for attempt in range(2):
+    for attempt in range(3):
         tx = build_fn.build_transaction({**base, **({"gas": gas} if gas else {})})
         signed = Account.sign_transaction(tx, private_key=key)
         try:
             h = w3.eth.send_raw_transaction(signed.raw_transaction)
-        except Exception as e:  # noqa: BLE001 — RPC-level rejection (e.g. gas shortfall)
-            if attempt == 0 and "gas" in str(e).lower():
+        except Exception as e:  # noqa: BLE001 — RPC-level rejection
+            err = str(e).lower()
+            if "gas" in err and attempt < 2:
                 gas = int(tx.get("gas", 0)) * 2 or 2_000_000
+                continue
+            if ("429" in err or "rate" in err or "too many" in err) and attempt < 2:
+                time.sleep(5)
                 continue
             raise
         time.sleep(TX_PAUSE)
-        return w3.eth.wait_for_transaction_receipt(h)
-    raise SystemExit("transaction did not land after retry")
+        try:
+            return w3.eth.wait_for_transaction_receipt(h, timeout=TX_WAIT_TIMEOUT)
+        except TimeExhausted:
+            if attempt >= 2:
+                raise SystemExit(f"tx {h.hex()} still pending after {TX_WAIT_TIMEOUT} s "
+                                 "and a fee-bump retry — check the RPC and the account balance")
+            print(f"  [tx     ] stuck {TX_WAIT_TIMEOUT} s — replace-by-fee at +25% (same nonce)")
+            base["maxFeePerGas"] = int(tx["maxFeePerGas"] * 1.25) + 1
+            base["maxPriorityFeePerGas"] = tx.get("maxPriorityFeePerGas", w3.to_wei(2, "gwei"))
+    raise SystemExit("transaction did not land after retries")
 
 
 def fund(w3: Web3, deployer_addr: str, deployer_key: str, to: str, amount_wei: int) -> str:

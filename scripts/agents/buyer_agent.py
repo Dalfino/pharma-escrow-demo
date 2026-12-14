@@ -56,6 +56,11 @@ def cmd_mandate(args):
     offer = json.loads(Path(args.offer).read_text())
     state = json.loads(WALLET_FILE.read_text()) if WALLET_FILE.exists() else {"nextNonce": 0}
     domain = chain.mandate_domain()
+    # the chain is the source of truth: usedNonce persists across runs (and
+    # across re-deploys of the same keyset), the local state file does not
+    nonce = state["nextNonce"]
+    while chain.agent_escrow.functions.usedNonce(chain.buyer, nonce).call():
+        nonce += 1
     mandate = {
         "buyer": chain.buyer,
         "seller": chain.seller,
@@ -66,12 +71,12 @@ def cmd_mandate(args):
         "scope": "0x" + keccak(text=offer["description"]).hex(),
         "deliverableHash": offer["deliverableHash"],
         "verifier": to_checksum_address(args.verifier) if args.verifier else ZERO_ADDRESS,
-        "nonce": state["nextNonce"],
+        "nonce": nonce,
     }
     mandate_id = "0x" + eip712_digest("Mandate", domain, mandate).hex()
     if chain.agent_escrow.functions.usedNonce(chain.buyer, mandate["nonce"]).call():
-        raise SystemExit(f"nonce {mandate['nonce']} was already consumed on this chain — "
-                         "the agents demo needs a fresh chain (make agents restarts one)")
+        raise SystemExit(f"nonce {mandate['nonce']} was consumed mid-flight — rerun, "
+                         "the next free nonce is derived from the chain")
     onchain_id = "0x" + bytes(chain.agent_escrow.functions.mandateId(mandate).call()).hex()
     if onchain_id != mandate_id:
         raise SystemExit(f"independent EIP-712 digest {mandate_id} disagrees with the "

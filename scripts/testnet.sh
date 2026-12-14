@@ -39,5 +39,10 @@ echo "== [4/4] two-agent trade suite on the live chain"
 python3 scripts/agents/run_agents.py
 cp deploy/agents-transcript.json deploy/agents-transcript-testnet.json
 
+# survive the machine: the signing keys + bound device keys are NOT in git
+mkdir -p deploy/testnet-artifacts
+cp -f deploy/latest.json deploy/testnet-keys.json devices.json deploy/devices.snapshot.json \
+      deploy/device-registry.json deploy/agents-transcript-testnet.json deploy/testnet-artifacts/ 2>/dev/null || true
+
 echo
-echo "Done. Addresses: deploy/latest.json · transcript: deploy/agents-transcript-testnet.json"
+echo "Done. Addresses: deploy/latest.json · transcript: deploy/agents-transcript-testnet.json · artifacts: deploy/testnet-artifacts/"

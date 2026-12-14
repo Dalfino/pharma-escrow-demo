@@ -33,7 +33,9 @@ echo "== [2/4] deploy (Hardhat, network sepolia)"
 npx hardhat run scripts/deploy.js --network sepolia
 
 echo "== [3/4] Sourcify verification (no API key; off-chain, retryable — never fatal)"
-python3 scripts/verify_sourcify.py || echo "!! Sourcify verify failed — contracts are LIVE but unverified; rerun scripts/verify_sourcify.py later"
+python3 scripts/verify_sourcify.py \
+  || python3 scripts/verify_blockscout.py \
+  || echo "!! both verifiers failed — contracts are LIVE but unverified; rerun scripts/verify_sourcify.py later (off-chain, retryable, free)"
 
 echo "== [4/4] two-agent trade suite on the live chain"
 python3 scripts/agents/run_agents.py

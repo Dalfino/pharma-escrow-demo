@@ -1,4 +1,4 @@
-# Pharma Cold-Chain Micro-Escrow — v0.5
+# Pharma Cold-Chain Micro-Escrow — v0.6
 
 A proof-of-concept for **IoT-triggered DeFi escrow**: temperature telemetry from a
 panel of pharmaceutical shipment sensors controls whether a stablecoin payment is
@@ -13,14 +13,49 @@ in banking.
 
 ![Demo](demo.gif)
 
-## What v0.5 claims (with receipts)
+## Live deployment (v0.6.0 — real Sepolia, chain 11155111)
+
+Deployed 2026-12-14 by a throwaway burner (`0xf5389523FEd0EE9A87634E82E3576729ea5cd0d9`),
+funded with 0.05 test ETH from a no-login faucet. Total gas burned for the whole
+run — 5 contract deploys, 5 account fundings, 44+ agent transactions on real
+12-second blocks: **< 0.0001 SepETH**.
+
+| Contract | Address |
+|---|---|
+| MockUSDC (mUSDC) | [`0xfcd7402ba5600d2e05961BC5B74E285808Ee9651`](https://sepolia.etherscan.io/address/0xfcd7402ba5600d2e05961BC5B74E285808Ee9651) |
+| ColdChainEscrow | [`0x23E1858Ac7Aba486b53fFcEb1de0956d49af8b89`](https://sepolia.etherscan.io/address/0x23E1858Ac7Aba486b53fFcEb1de0956d49af8b89) |
+| ComplianceCertificate | [`0xa58e99A227Ae989f524915aEC4FE21dd40a2F5eC`](https://sepolia.etherscan.io/address/0xa58e99A227Ae989f524915aEC4FE21dd40a2F5eC) |
+| AgentEscrow | [`0x336a48d2194Eba3F6d3058764617b9D82Bb81212`](https://sepolia.etherscan.io/address/0x336a48d2194Eba3F6d3058764617b9D82Bb81212) |
+| ColdChainTripVerifier | [`0x30c4794a579bc11CFB5Db755bfDC031297332501`](https://sepolia.etherscan.io/address/0x30c4794a579bc11CFB5Db755bfDC031297332501) |
+
+The full two-agent trade suite ran against these live contracts: **7 mandates —
+4 released, 3 refunded, 0 held**; token balances conserved exactly
+(seller 2450 mUSDC = 1450 from releases + the 1000 trip pool; buyer 7550;
+total supply 10000). The one scenario that diverged from the local simulation is
+the most valuable receipt of the day: in `silent-buyer`, the seller's timeout
+claim **raced the delivery's review-window reset** and reverted — correct
+contract behavior the local chain (instant blocks) never exposed. The window was
+left to expire for real, and the seller's claim released the 400 mUSDC at
+[tx 0x6f9a2c3a…c0046](https://sepolia.etherscan.io/tx/0x6f9a2c3ac6ea7d78123b80c2799a70793eb7ab78d74ef12c4a5fdad3453c0046)
+(block 12335770) — "no deadlock, funds never stuck" proven on a real network.
+
+**Verification status (honest):** sources were submitted keylessly to Sourcify
+(v2 API, standard-JSON input, creation-tx linked) — but Sourcify's solc fetcher
+is currently failing server-side for 0.8.26 ("Failed fetching solc for platform
+bin"), and the official Sepolia Blockscout instance has verification endpoints
+disabled. Both fallbacks ship in-repo (`scripts/verify_sourcify.py`,
+`scripts/verify_blockscout.py` — no API key in either); verification completes
+with one command whenever the service recovers. The bytecode is verifiable by
+anyone from the git sources meanwhile.
+
+## What the contracts claim (with receipts)
 
 | Claim | Receipt |
 |---|---|
 | **A tampered mandate cannot open the escrow**: a compromised relay that intercepts the buyer's signed mandate, bumps the amount 250 → 2,500 USDC and tries to submit it is rejected with `InvalidMandateSignature` — the EIP-712 signature is over the exact original fields, nothing is ever locked | Live: agents scenario `reveal` (deploy/agents-transcript.json); unit tests `test_TamperedMandateCannotOpen`, `testFuzz_TamperedMandateCannotOpen`, `test_MandateSignedByImpostorCannotOpen` |
 | **Delivery and payment settle in the same block** (Reveal mode): presenting the preimage of the committed hash pays the seller in that same transaction — `settlementBlock` equals the reveal tx's block | Live: `reveal` scenario (block 26 == settlementBlock 26); unit test `test_RevealReleasesToSellerInOneCall` |
 | **A seller cannot accept for the buyer**: redeeming an acceptance signed by the seller's own key reverts `InvalidAcceptanceSignature`; only a signature over the acceptance digest that recovers to the mandate buyer passes | Live: `acceptance` scenario; unit test `test_ForgedOrMismatchedAcceptanceRejected` |
-| **Silence is acceptance, with a hard backstop**: if the buyer's agent never responds inside the mandate's review window, the seller can `claim` (proof kind `SilentBuyer`); before the window closes the claim reverts `ReviewWindowStillOpen` | Live: `silent-buyer` scenario; unit test `test_SellerClaimsAfterSilentReviewWindow` + invariant `noEarlyClaim` |
+| **Silence is acceptance, with a hard backstop**: if the buyer's agent never responds inside the mandate's review window, the seller can `claim` (proof kind `SilentBuyer`); before the window closes the claim reverts `ReviewWindowStillOpen` | Live: `silent-buyer` scenario + a real-sepolia claim at block 12335770 (tx 0x6f9a2c3a…c0046); unit test `test_SellerClaimsAfterSilentReviewWindow` + invariant `noEarlyClaim` |
 | **An artifact that fails the buyer's pre-declared policy is rejected on-chain and refunded atomically** — the buyer rejects with the reason, escrow returns the exact amount | Live: `rejection` scenario (dossier with 1 excursion → refunded); unit test `test_BuyerRejectRefunds` |
 | **No valid proof in time → funds stay frozen, then the buyer gets them back**: a wrong key reverts `InvalidDeliveryProof` (nobody can withdraw), a delivery after expiry reverts `MandateExpired`, and the permissionless `expireRefund` returns the funds to the buyer | Live: `tamper-expiry` scenario; unit tests `test_WrongPreimageCannotRelease`, `test_LateDeliveryAfterExpiryReverts`, `test_ExpireRefundIsPermissionless` + invariant `pastDeadlineIsAlwaysRefundable` |
 | **A forged verifier proof is refused; the device-attested trip settles the invoice** (Verifier mode): the mandate binds an `IDeliveryVerifier`; a forged commitment reverts `InvalidDeliveryProof`, while the real, released, majority-clean trip's evidence commitment pays the seller | Live: `attested-trip` scenario; unit tests `test_VerifierRejectsWrongProof`, `test_AttestedTripSettlesTheMandate`, `test_TimedOutTripIsNotADelivery`, `test_BreachedTripIsNotADelivery` |

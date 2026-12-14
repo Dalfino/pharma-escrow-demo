@@ -92,8 +92,13 @@ async function main() {
       .test(String(e?.error?.message || e?.reason || e?.message || e));
   async function deployRobust(factory, ...args) {
     for (let i = 1; i <= 4; i++) {
-      const c = await factory.deploy(...args);
       try {
+        // BOTH the send and the wait belong inside the retry: a load-balanced
+        // RPC can reject the send outright (stale nonce view → "replacement
+        // underpriced"). A rejected send never entered the mempool, so the
+        // retry is free; a mined-but-unreturned deploy just orphans one
+        // contract — only the returned one is recorded.
+        const c = await factory.deploy(...args);
         await c.waitForDeployment();
         return c;
       } catch (e) {

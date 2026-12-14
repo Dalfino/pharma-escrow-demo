@@ -3,6 +3,72 @@
 All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versioning is SemVer.
 
+## [0.5.0] — 2026-12-14
+
+The "agent trade" release: **`AgentEscrow`**, an AP2-style signed-mandate escrow for
+agent-to-agent payments, plus `ColdChainTripVerifier` — the adapter that turns a
+device-attested cold-chain trip into an objective delivery proof. Two scripted agents
+now trade through seven live scenarios (`make agents`), each ending in the on-chain
+receipt it promised. Change-by-change log: [UPDATE_LOG.md](UPDATE_LOG.md).
+
+### Added
+- **`contracts/AgentEscrow.sol`** — token-agnostic escrow where a **buyer-wallet-signed
+  EIP-712 `Mandate`** (buyer, seller, token, exact amount, expiry, review window,
+  scope hash, deliverable hash, verifier, one-shot nonce) opens the position. The
+  contract — not the agents — **enforces the proof mode** chosen by the mandate:
+  - **Reveal** (digital goods): presenting the preimage of the committed hash pays the
+    seller in the same block; the receipt event leaks the key so the buyer can decrypt;
+  - **Accept** (reviewed artifacts): the seller announces the artifact hash, the buyer
+    wallet-signs an `Acceptance` off-chain that anyone can redeem, or `claim`s after
+    the review window (silence is acceptance, `SilentBuyer` proof kind);
+  - **Verifier** (physical goods): an external `IDeliveryVerifier` decides.
+  Permissionless `expireRefund` returns funds when a mandate expires undelivered.
+  Signatures via `SignatureChecker` → **ERC-1271 smart wallets work as buyers**.
+  On-chain receipt: `settlementBlock` + `MandateReleased`/`MandateRefunded` events.
+- **`contracts/verifiers/ColdChainTripVerifier.sol`** — adapts the trip escrow into
+  `IDeliveryVerifier`: pays only when the linked trip is RELEASED, majority-clean,
+  non-timed-out, for the same buyer/seller and the exact evidence commitment;
+  **one trip, one payment** (consumed commitments can never verify again) and
+  **only the bound AgentEscrow can consume a proof** (prevents third parties from
+  burning commitments); read-only `preview` for seller agents.
+- **Two scripted agents** (`scripts/agents/`): `buyer_agent.py` (policy + wallet,
+  `eth_signTypedData_v4`, EIP-712 hashing implemented independently and cross-checked
+  against the contract's `mandateId`/`acceptanceDigest` views) and `seller_agent.py`
+  (stock, delivery, claims, proofs, and the dishonest paths — self-acceptance, forged
+  commitment — shown to be refused). `run_agents.py` choreographs **seven scenarios**:
+  tamper-in-flight, reveal, acceptance, silent buyer, policy rejection, frozen funds →
+  refund, attested trip, replay — recorded to `deploy/agents-transcript.json`,
+  exit code 0 only if every scenario gets its receipt.
+- **`make agents` / `scripts/agents.sh`**: one-command agent demo (fresh node + deploy
+  + scenarios). `make demo` now runs the agent trade as step 5/7. Dashboard gains an
+  "Agentic mandates" section (transcript table + escrow totals).
+- **`requirements.txt`** — pinned python deps (web3 7.16.0, cryptography 44.0.3);
+  demo/agents scripts install from it instead of unpinned `pip install`.
+- Foundry suite grown to 69 tests: +44 AgentEscrow unit tests (signature enforcement,
+  one-shot nonces, mode lock-in, review-window claim, expiry refunds, reentrancy,
+  ERC-1271 buyer, trip-verifier bridge) and 12 new invariant properties (18 total,
+  ~8k fuzz calls/run): `noModeSwap`, `noTamperedMandate`, `nonceIsOneShot`,
+  `noEarlyClaim`, `noForgedDeliveryProof`, `noFundsStuck`, `accessControlHolds`,
+  `escrowHoldsExactlyOpenPositions`, `ghostMatchesOnChain`, …
+
+### Changed
+- `deploy.js` deploys the full v0.5 stack and mirrors `agentEscrow` + `tripVerifier`
+  (with ABIs) into `deploy/latest.json`.
+- `make_evidence.py`: version defaults from `package.json` (no more stale `--version`);
+  Slither JSON written to a fresh temp file (Slither refuses to overwrite, which once
+  ingested stale findings); test summary now uses forge's own suite tally with
+  distinct-name aux counts (per-phase invariant lines used to skew the numbers);
+  static-analysis claim updated for the triaged Medium.
+
+### Security
+- **Slither gate green (zero High)**: the flagged `arbitrary-send-erc20` High on
+  `fund` was a false positive (the `OnlyBuyer` guard makes `r.buyer == msg.sender`);
+  fixed properly by pulling from `msg.sender` — provably the buyer. The one Medium
+  (`reentrancy-no-eth` on `releaseWithVerifier`'s buyer-designated verifier call) is
+  triaged as accepted in the evidence file with the full argument (all token-moving
+  paths nonReentrant, worst case is the buyer sabotaging its own mandate).
+- Evidence file: `docs/evidence/evidence-v0.5.0.json` (head pinned in README).
+
 ## [0.4.0] — 2026-12-13
 
 The "hardware attestation" release: every reading is now device-signed with P-256

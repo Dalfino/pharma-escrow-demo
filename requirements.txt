@@ -1,0 +1,4 @@
+# Python deps for the IoT simulator, the scripted agents and the evidence pack.
+# Pinned for reproducible demo/CI runs (demo.sh / agents.sh install these if missing).
+web3==7.16.0
+cryptography==44.0.3

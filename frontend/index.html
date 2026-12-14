@@ -25,12 +25,19 @@
     .card { background: #f4f4f8; border-radius: 8px; padding: 10px 16px; min-width: 140px; }
     .card b { display: block; font-size: 1.2rem; }
     #error { color: var(--breach); font-weight: bold; }
+    .tablewrap { overflow-x: auto; margin: 12px 0; }
+    table { border-collapse: collapse; width: 100%; font-size: 0.85rem; text-align: left; }
+    th, td { padding: 6px 8px; border-bottom: 1px solid #ddd; vertical-align: top; }
+    th { text-align: left; white-space: nowrap; }
+    td.v-PASS { color: var(--safe); font-weight: bold; white-space: nowrap; }
+    td.v-FAIL { color: var(--breach); font-weight: bold; white-space: nowrap; }
+    h2 { font-size: 1.2rem; margin: 28px 0 6px; }
     @media (max-width: 480px) { .card { min-width: 45%; } }
   </style>
 </head>
 <body>
   <h1>🧬 Pharma Cold Chain Escrow</h1>
-  <p>v0.3 — USDC-settled, 2-of-3 sensor quorum, ML-DSA-signed evidence, fuzz-proven</p>
+  <p>v0.5 — signed-mandate agent trade (EIP-712), device-attested trips, ML-DSA-signed evidence, fuzz-proven</p>
 
   <div id="error"></div>
   <div class="meta">Escrow: <span id="contract-addr">loading…</span></div>
@@ -44,6 +51,21 @@
     <div class="card"><b id="certs">0</b>Certificates</div>
   </div>
   <canvas id="temp-chart"></canvas>
+
+  <h2>🤖 Agentic mandates</h2>
+  <div class="meta">AgentEscrow: <span id="agent-escrow-addr">no transcript yet</span></div>
+  <div class="grid" id="agent-totals" hidden>
+    <div class="card"><b id="a-mandates">--</b>Mandates opened</div>
+    <div class="card"><b id="a-released">--</b>Released to seller</div>
+    <div class="card"><b id="a-refunded">--</b>Refunded to buyer</div>
+  </div>
+  <div class="tablewrap">
+    <table id="agent-table" hidden>
+      <thead><tr><th>Scenario</th><th>Verdict</th><th>Receipt</th></tr></thead>
+      <tbody id="agent-rows"></tbody>
+    </table>
+  </div>
+  <p id="agent-hint" style="font-size:0.85rem;color:#555"></p>
 
   <script>
     // ---------- CONFIG: single source of truth = deploy/latest.json ----------
@@ -159,6 +181,29 @@
       contract.on("TripTimedOut", renderStatus);
     }).catch((err) => {
       document.getElementById('error').textContent = err.message;
+    });
+
+    // ---------- v0.5: agentic mandates (transcript of scripts/agents/run_agents.py) ----------
+    const esc = (s) => String(s).replace(/[&<>"]/g,
+      (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    (async () => {
+      const res = await fetch("/deploy/agents-transcript.json");
+      if (!res.ok) throw new Error("transcript not found");
+      const t = await res.json();
+      document.getElementById('agent-escrow-addr').textContent =
+        `${t.contracts.agentEscrow} · trip ${t.trip}`;
+      document.getElementById('a-mandates').textContent = t.totals.mandates;
+      document.getElementById('a-released').textContent = t.totals.released;
+      document.getElementById('a-refunded').textContent = t.totals.refunded;
+      document.getElementById('agent-totals').hidden = false;
+      document.getElementById('agent-rows').innerHTML = t.scenarios.map((s) =>
+        `<tr><td>${esc(s.id)}</td><td class="v-${esc(s.verdict)}">${esc(s.verdict)}</td>` +
+        `<td>${esc(s.note)}</td></tr>`).join("");
+      document.getElementById('agent-table').hidden = false;
+    })().catch(() => {
+      document.getElementById('agent-hint').textContent =
+        'No agent transcript yet — run `make agents` to watch a buyer agent and a ' +
+        'seller agent trade through signed mandates.';
     });
   </script>
 </body>

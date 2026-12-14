@@ -3,6 +3,8 @@ cache/
 out/
 artifacts/
 deploy/latest.json
+deploy/agents/
+deploy/agents-transcript.json
 .env
 coverage/
 *.log

@@ -234,3 +234,81 @@ milestone.
 - Real ESP32 + ATECC608B end-to-end (chip-held keys; the demo only emulates them).
 - Device-key registration ceremony / manufacturing PKI.
 - On-chain PQ signature verification; ZK range proofs; agentic-payment mandates.
+
+# Update Log — v0.5.0 upgrade session (2026-12-14)
+
+## Context
+
+Idea **B** from the Escrow vNext brief — "agent-ready: your escrow as the payment rail
+for agent-to-agent commerce" — pulled forward from v1.0 as v0.5. The demo claim to
+prove: **mandate tampering → escrow frozen; valid completion proof → release in one
+block**. Session note: the sandbox recycled mid-turn and wiped the uncommitted
+deploy.js wiring AND the freshly written agent scripts; the repo itself was rebuilt
+from the recycle-safe git bundle (bundle-after-every-milestone paid off), and the
+lost files were rewritten from the working record.
+
+## Log
+
+1. **Contract design (`AgentEscrow.sol`)**: one struct `Mandate` signed EIP-712 by the
+   buyer's wallet — the AP2 "mandate" analog: seller, token, exact amount, expiry,
+   review window, scope hash, deliverable hash, verifier, one-shot nonce. Signature
+   check via OZ `SignatureChecker.isValidSignatureNowCalldata` so ERC-1271 smart
+   wallets work. `modeOf(mandate)` derives Reveal/Accept/Verifier from the fields
+   (deliverableHash semantics + verifier != 0) and `_requireMode` ENFORCES it on every
+   settlement path — agents cannot swap proof modes. `settlementBlock` recorded on the
+   Record for receipts. Verifier mandates cannot carry a review window
+   (`VerifierWithReviewWindow`) — the verifier IS the reviewer.
+
+2. **`ColdChainTripVerifier`**: the trip escrow as an `IDeliveryVerifier`. Proof =
+   `abi.encode(evidenceHash)`; verifies only if the trip is Completed, not timed out,
+   not majority-breached, same buyer/seller, exact commitment — and marks the
+   commitment consumed (one trip, one payment). `msg.sender != agentEscrow` reverts so
+   nobody can burn a commitment outside a real settlement. Read-only `preview` for
+   seller agents to wait for the right moment.
+
+3. **Agents** (`scripts/agents/`): two independent CLI programs that hold no keys —
+   they sign through the node (`eth_signTypedData_v4`; web3 7.16's `sign_typed_data`
+   calls `eth_signTypedData`, which Hardhat rejects, so the raw RPC method is used)
+   and send through unlocked accounts. EIP-712 hashing implemented independently in
+   `common.py` and CROSS-CHECKED against the contract's `mandateId`/`acceptanceDigest`
+   views before signing — the first run caught my own canonical-type bug (missing
+   commas between members) exactly as intended. Buyer keeps a nonce wallet file; the
+   mandate file is the agent-to-agent message. Seller holds stock (AES-256-GCM
+   encrypted QC report + key, dossier artifacts) and the dishonest paths
+   (`self-accept`, forged `--commitment`).
+
+4. **Choreography** (`run_agents.py`): seven scenarios, each with its promised receipt;
+   a relay account tampers a mandate IN FLIGHT (before the nonce is consumed — the
+   first ordering was rejected for `NonceAlreadyUsed`, which proves the ordering
+   matters as much as the check); `evm_increaseTime` + `evm_mine` for windows/expiry
+   (eth_call runs against the last mined block, so the mine is required); reverts are
+   simulated with eth_call so the demo never sends a failing tx. Transcript JSON feeds
+   the dashboard.
+
+5. **Test hardening**: +44 AgentEscrow unit tests, +12 invariant properties (18 total)
+   with handlers driving open/fund/deliver/accept/claim/expire through valid and
+   invalid paths. `forge test` output parsing in `make_evidence.py` now uses forge's
+   own suite summary (69 passed / 0 failed) — invariant suites print one PASS line per
+   phase, so name-counting drifted run-to-run.
+
+6. **Slither gate**: `arbitrary-send-erc20` (High) on `fund` — false positive (the
+   `OnlyBuyer` guard ties `r.buyer` to `msg.sender`) — fixed properly by pulling from
+   `msg.sender` (same semantics, provably local source). Remaining Medium
+   (`reentrancy-no-eth` on `releaseWithVerifier`) triaged as accepted with the full
+   argument in the evidence file. Gate green: zero High, `--fail-high` exit 0.
+
+7. **Pipeline/docs**: `agents.sh` + `make agents`; demo.sh step 5/7 = agents;
+   `requirements.txt` pinned (web3 7.16.0, cryptography 44.0.3); dashboard "Agentic
+   mandates" section; README rewritten around the v0.5 claims table (every receipt
+   name verified against the test source — eight invented names caught and replaced
+   before commit); CHANGELOG 0.5.0; this log; evidence regenerated as
+   `docs/evidence/evidence-v0.5.0.json` (version now defaults from package.json),
+   head pinned in README.
+
+## Deliberately deferred (v1.0)
+
+- Real LLM agent playing the buyer's policy (the demo agents are scripted CLIs by
+  design — the contract guarantees are the point, not the policy).
+- Verified agent identities, AP2 cart-hash linkage to a merchant catalog, human-tap
+  consent flows; on-chain rendering of the scope hash.
+- Real hardware (ESP32 + ATECC608B) and ZK range proofs (unchanged from v0.4).

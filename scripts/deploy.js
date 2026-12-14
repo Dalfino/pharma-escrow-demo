@@ -3,13 +3,15 @@ const fs = require("fs");
 const path = require("path");
 
 /**
- * Deploys the full v0.4 stack and writes `deploy/latest.json` — the single
- * source of truth the Python simulator and the dashboard both read. No more
- * copy-pasting contract addresses by hand.
+ * Deploys the full v0.5 stack and writes `deploy/latest.json` — the single
+ * source of truth the Python simulator, the scripted agents and the dashboard
+ * all read. No more copy-pasting contract addresses by hand.
  *
  * v0.4: the escrow constructor binds each panel sensor to its P-256 device
  * public key (ATECC608B stand-in) from devices.json — run scripts/gen_device_keys.py
  * first (demo.sh does this automatically).
+ * v0.5: adds AgentEscrow (signed-mandate escrow) and ColdChainTripVerifier, the
+ * adapter that lets a Verifier-mode mandate ride on the trip escrow above.
  *
  * Networks:
  *  - localhost (default demo): deploys MockUSDC, mints 10k USDC to the buyer.
@@ -74,6 +76,20 @@ async function main() {
   PANEL.forEach((p, i) => console.log(
     `  sensor ${i + 1}: ${p}  device 0x${devicesJson.devices[i].qxHex.slice(0, 16)}…`));
 
+  // ---- v0.5: signed-mandate escrow + cold-chain verifier adapter ----
+  // AgentEscrow is token-agnostic; the adapter lets a Verifier-mode mandate use
+  // the trip escrow above as objective delivery proof (one trip settles one mandate).
+  const agentEscrow = await hre.ethers.getContractFactory("AgentEscrow").then((f) => f.deploy());
+  await agentEscrow.waitForDeployment();
+  const agentEscrowAddress = await agentEscrow.getAddress();
+  const tripVerifier = await hre.ethers.getContractFactory("ColdChainTripVerifier")
+    .then((f) => f.deploy(agentEscrowAddress, escrowAddress));
+  await tripVerifier.waitForDeployment();
+  const tripVerifierAddress = await tripVerifier.getAddress();
+  console.log("AgentEscrow deployed to:", agentEscrowAddress,
+    `(v${await agentEscrow.VERSION()})`);
+  console.log("ColdChainTripVerifier deployed to:", tripVerifierAddress);
+
   // ---- write the shared manifest ----
   const manifest = {
     network,
@@ -91,6 +107,8 @@ async function main() {
       escrow: { address: escrowAddress, abi: JSON.parse(escrow.interface.formatJson()) },
       certificate: { address: certAddress, abi: JSON.parse(cert.interface.formatJson()) },
       token: { address: tokenAddress, abi: JSON.parse(tokenContract.interface.formatJson()) },
+      agentEscrow: { address: agentEscrowAddress, abi: JSON.parse(agentEscrow.interface.formatJson()) },
+      tripVerifier: { address: tripVerifierAddress, abi: JSON.parse(tripVerifier.interface.formatJson()) },
     },
   };
   const outDir = path.join(__dirname, "..", "deploy");

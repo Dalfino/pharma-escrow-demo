@@ -1,0 +1,122 @@
+{
+  "schema": "escrow-evidence/1",
+  "version": "v0.5.0",
+  "head": "4f41be87077092c05cb26a0339646b53c0f006c54232f683d421c3ca47b5624c",
+  "entries": [
+    {
+      "type": "provenance",
+      "repo_commit": "faef8af7a42cfe9de057049321203486181e464a",
+      "forge": "forge Version: 1.10.1",
+      "solc": "0.8.26",
+      "slither": "0.11.6",
+      "node": "v24.23.0",
+      "generated_utc": "2026-12-14T04:03:45+00:00"
+    },
+    {
+      "type": "test-suite",
+      "tool": "forge test (unit + invariant suite)",
+      "command": "forge test",
+      "exit_code": 0,
+      "tests_passed": 69,
+      "tests_failed": 0,
+      "unit_test_names": 66,
+      "invariant_property_names": 17,
+      "parse_error": false,
+      "claim": "All settlement rules hold: forge reports 69 tests passed / 0 failed \u2014 66 distinct unit-test names and 17 invariant properties (invariant suites print one PASS line per phase, so forge counts each suite once). ColdChainEscrow: the 2-of-3 panel quorum verdict (one tampered sensor cannot kill the payment, a breached majority refunds), P-256 device attestation (stolen sensor EOA, replay, clock-skew and calldata-tamper rejections), the clean-evidence release gate, all-or-nothing settlement, token conservation, permissionless timeout refund. AgentEscrow: EIP-712 mandate digests, signature enforcement (ECDSA + ERC-1271 smart wallets), proof-mode lock-in (a Reveal mandate cannot be settled with an acceptance or a verifier proof and vice versa), one-shot buyer nonces, review-window claim after silence, permissionless expiry refund, role and status gates, reentrancy. ColdChainTripVerifier: only a released, majority-clean trip to the same buyer/seller with the exact evidence commitment verifies, and a consumed commitment never verifies again."
+    },
+    {
+      "type": "static-analysis",
+      "tool": "slither",
+      "command": "slither . --json --compile-force-framework Foundry --filter-paths lib/ --fail-high",
+      "exit_code": 0,
+      "findings_total": {
+        "Medium": 1,
+        "Low": 11,
+        "Informational": 1,
+        "Optimization": 1
+      },
+      "findings_project_contracts": {
+        "Medium": 1,
+        "Low": 11,
+        "Informational": 1,
+        "Optimization": 1
+      },
+      "accepted_findings": [
+        {
+          "check": "timestamp (Low)",
+          "location": "contracts/ColdChainEscrow.sol :: timeoutRefund",
+          "decision": "accepted",
+          "justification": "Trip deadlines are intentionally time-based. Miner timestamp manipulation (~15s on Ethereum) is irrelevant to a deadline scale of minutes-to-hours in a supply-chain trip; an earlier-than-real timeout can only refund the buyer, never steal funds."
+        },
+        {
+          "check": "missing-zero-check (Low)",
+          "location": "contracts/ColdChainEscrow.sol :: constructor(certificate_)",
+          "decision": "accepted",
+          "justification": "address(0) for `certificate_` is the documented sentinel that disables certificate minting; the mint branch is guarded by `certificate != address(0)`."
+        },
+        {
+          "check": "timestamp (Low)",
+          "location": "contracts/ColdChainEscrow.sol :: recordTemperature (device clock skew)",
+          "decision": "accepted",
+          "justification": "The DEVICE_TS_TOLERANCE comparison needs a wall-clock reference; block timestamps are the only on-chain clock. Skew tolerance is 15 minutes, far above miner manipulation (~15s); worst case is rejecting a legitimate reading or accepting one up to 15s early \u2014 liveness only, no fund risk."
+        },
+        {
+          "check": "cyclomatic-complexity (Informational)",
+          "location": "contracts/ColdChainEscrow.sol :: constructor",
+          "decision": "accepted",
+          "justification": "The constructor validates panel and device-key invariants (zeroes, duplicates, curve membership, panel-device match) in straightforward loops; splitting it would obscure, not simplify, the validation."
+        },
+        {
+          "check": "cache-array-length (Optimization)",
+          "location": "contracts/ColdChainEscrow.sol :: cleanReadings",
+          "decision": "accepted",
+          "justification": "cleanReadings iterates a 3-element panel; caching oracleList.length saves a handful of gas per call at the cost of clarity. View function, never called in a hot settlement path."
+        },
+        {
+          "check": "reentrancy-events (Low)",
+          "location": "contracts/ComplianceCertificate.sol :: mintCertificate",
+          "decision": "accepted",
+          "justification": "Event ordering follows the standard ERC-721 pattern; state effects complete before the event, and the function is minter-restricted (the escrow contract)."
+        },
+        {
+          "check": "incorrect-exp (High, false positive)",
+          "location": "lib/openzeppelin-contracts Math.mulDiv",
+          "decision": "accepted (false positive)",
+          "justification": "Well-known Slither false positive: OZ uses `^` (XOR) intentionally in Math.mulDiv's modular inverse computation. OpenZeppelin audits document this."
+        },
+        {
+          "check": "pragma / solc-version (Informational)",
+          "location": "contracts/*.sol",
+          "decision": "accepted",
+          "justification": "Pragmas are pinned consistently to ^0.8.26 across project contracts."
+        },
+        {
+          "check": "reentrancy-events (Low)",
+          "location": "contracts/ComplianceCertificate.sol :: mintCertificate",
+          "decision": "accepted",
+          "justification": "The CertificateMinted event is emitted after the external ERC-721 mint returns. mintCertificate is only callable by the escrow (sole minter) inside endTrip's nonReentrant context, holds no state after the event, and the mint is wrapped in try/catch so a failure cannot trap the payment."
+        },
+        {
+          "check": "reentrancy-no-eth (Medium) + reentrancy-benign (Low)",
+          "location": "contracts/AgentEscrow.sol :: releaseWithVerifier (external verifier call)",
+          "decision": "accepted",
+          "justification": "The external call is IDeliveryVerifier(r.verifier).verify(...) \u2014 a contract the BUYER chose inside its signed mandate, so the code that runs mid-call was designated by the only party whose funds are exposed. Every token-moving entrypoint (fund, releaseWithPreimage, releaseWithVerifier, releaseWithAcceptance, accept, claim, expireRefund) is nonReentrant, so a reentrant verifier can neither re-enter settlement nor move any other mandate's tokens; _release applies checks-effects (status, counters, receipt) before the transfer. Worst case: the buyer sabotages its own mandate by picking a malicious verifier \u2014 no cross-mandate or seller escalation exists."
+        },
+        {
+          "check": "timestamp (Low)",
+          "location": "contracts/AgentEscrow.sol :: expiry / review-window checks (open, fund, deliver, claim, releaseWith*, expireRefund)",
+          "decision": "accepted",
+          "justification": "Mandate expiry and review windows are minutes-to-days-scale deadlines; miner timestamp manipulation (~15 s) is immaterial at that scale. An earlier-than-real expiry only unfreezes funds back to the buyer (permissionless refund); a window closing ~15 s early can only let a seller claim a mandate the buyer had a full chance to reject \u2014 and silence-is-acceptance is the designed settlement rule (foundry-tested)."
+        }
+      ],
+      "claim": "Zero High findings in project contracts at the CI gate (--filter-paths lib/ --fail-high). The one Medium (reentrancy-no-eth on AgentEscrow.releaseWithVerifier \u2014 a buyer-designated verifier contract called before state effects) and the residual Lows (mandate deadline timestamps, address(0) certificate sentinel, benign reentrancy on the same verifier call, a micro-optimization hint) are documented as accepted below; the OpenZeppelin Math.mulDiv 'incorrect-exp' High is the known Slither false positive on intentional XOR."
+    }
+  ],
+  "chain": [
+    "e1c6f46f1ead77c0049451c817181b09b903982a917736acde2105c183b05adf",
+    "250b641c369938c029022b9a935760ce54c0b6bd5275619410b57fa890b0edae",
+    "336517bc10291e8be10fe28dbef3a9cd2851aae13037f1b807919dd52c28df35",
+    "4f41be87077092c05cb26a0339646b53c0f006c54232f683d421c3ca47b5624c"
+  ],
+  "note": "chain[i] = sha256(chain[i-1] + sha256(canonical_json(entry_i))). Verify with scripts/verify_evidence.py."
+}

@@ -282,7 +282,9 @@ contract AgentEscrow is ReentrancyGuard {
 
         r.status = Status.Funded;
         emit MandateFunded(id, r.buyer, r.amount);
-        IERC20(r.token).safeTransferFrom(r.buyer, address(this), r.amount);
+        // msg.sender is provably the mandate buyer (OnlyBuyer above); pulling from
+        // msg.sender instead of r.buyer keeps the transfer source trivially local.
+        IERC20(r.token).safeTransferFrom(msg.sender, address(this), r.amount);
     }
 
     // ------------------------------------------------- fulfillment: reveal

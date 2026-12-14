@@ -1,12 +1,16 @@
-.PHONY: demo verify test evidence clean node
+.PHONY: demo verify agents test evidence clean node
 
-## One-command demo: node + deploy + simulate + dashboard (Ctrl+C to stop)
+## One-command demo: node + deploy + simulate + agents + dashboard (Ctrl+C to stop)
 demo:
 	bash scripts/demo.sh --keep
 
 ## Headless end-to-end verification run (CI-friendly): exits when done
 verify:
 	bash scripts/demo.sh
+
+## Agent-to-agent trade demo: fresh node + deploy + seven scripted scenarios
+agents:
+	bash scripts/agents.sh
 
 ## Foundry unit + invariant tests
 test:

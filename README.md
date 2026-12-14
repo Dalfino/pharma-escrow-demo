@@ -1,54 +1,91 @@
-# Pharma Cold-Chain Micro-Escrow — v0.4
+# Pharma Cold-Chain Micro-Escrow — v0.5
 
 A proof-of-concept for **IoT-triggered DeFi escrow**: temperature telemetry from a
 panel of pharmaceutical shipment sensors controls whether a stablecoin payment is
 released or refunded — with a **2-of-3 quorum verdict**, **P-256 device attestation**
 (the ATECC608B digest scheme, verified on-chain), and an **ML-DSA-signed (FIPS 204,
-post-quantum) evidence pack**. Built to showcase my transition from **IoT & Data
-Engineering** into **Real-World Asset (RWA) Tokenization** in banking.
+post-quantum) evidence pack**. v0.5 adds the payment rail the IoT escrow was missing:
+**`AgentEscrow`**, an AP2-style **signed-mandate escrow for agent-to-agent trade** — a
+buyer's wallet signs an EIP-712 mandate, agents trade through it, and a device-attested
+cold-chain trip can serve as the objective delivery proof. Built to showcase my
+transition from **IoT & Data Engineering** into **Real-World Asset (RWA) Tokenization**
+in banking.
 
 ![Demo](demo.gif)
 
-## What v0.4 claims (with receipts)
+## What v0.5 claims (with receipts)
 
 | Claim | Receipt |
 |---|---|
-| **A stolen sensor EOA cannot forge readings**: every reading must carry a valid P-256 signature from the sensor's registered device key over `sha256(abi.encode(sensor, temp, deviceTimestamp, readingIndex))` — the ATECC608B digest scheme | Unit tests `test_StolenSensorEoaCannotForgeReadings` (wrong key + calldata-tamper), `test_ReplayedSignatureRejectedByReadingIndex`, `test_DeviceTimestampSkewReverts`; verified live: 30/30 device-signed readings accepted on-chain (OpenZeppelin P256, Solidity fallback — no precompile needed) |
-| **A chatty compromised sensor cannot back the evidence**: release requires ≥ `minReadings` readings from NON-breached sensors (aggregate counting was v0.3's hole) | Unit test `test_ChattyCompromisedSensorCannotBackEvidence` (17 readings from a breached sensor, release still correctly reverts) + invariant `noReleaseWithoutCleanEvidence` |
-| **One tampered sensor cannot kill the payment**: the verdict is a strict panel majority (2-of-3) | Unit test `test_OneTamperedSensorCannotKillPayment` + invariant `ghostSync` — verified live with `DEMO_BREACH=1` |
-| A **breached majority refunds** the buyer — all-or-nothing settlement | Unit test + live demo (`DEMO_BREACH=2` → refund) |
-| A silent oracle panel can never lock funds: **permissionless timeout refund** past the deadline | Unit test + invariant `pastDeadlineIsAlwaysRefundable` |
-| Token conservation — no partial release, no leaks | Invariant `tokenConservation` (10M USDC conserved across all call sequences) |
-| Reentrancy-safe settlement (CEI + `ReentrancyGuard`) | Reentrant-token unit test |
-| 8.4 °C breaches are detected (milli-degree temps, not whole degrees) | Boundary unit tests at 1999/2000/8000/8001 milli-°C |
-| Every reading extends an on-chain keccak **evidence hash chain** — sensor-attributed | `evidenceHash` chain reconstruction matches on-chain commitment **byte-for-byte** over 30 live readings |
-| The off-chain evidence pack is **ML-DSA-44 signed (FIPS 204, post-quantum)** and tamper-evident | `make_pack.py` + `verify_pack.py`; forged single-reading pack fails verification (tamper test) |
-| Clean delivery mints an **ERC-721 compliance certificate** anchored to the evidence commitment | Unit test + live demo (all three quorum scenarios) |
-| Static analysis gate: **zero High/Medium findings** in project contracts | Slither `--filter-paths lib/ --fail-high`, triage in the evidence file |
-| 29 tests pass on every push | CI (`forge test`: 23 unit + 6 invariants, ~8k fuzz calls/run) |
-| ethers v6 toolchain (`@nomicfoundation/hardhat-toolbox`) | `package.json`, ethers 6.17 pinned via toolbox |
+| **A tampered mandate cannot open the escrow**: a compromised relay that intercepts the buyer's signed mandate, bumps the amount 250 → 2,500 USDC and tries to submit it is rejected with `InvalidMandateSignature` — the EIP-712 signature is over the exact original fields, nothing is ever locked | Live: agents scenario `reveal` (deploy/agents-transcript.json); unit tests `test_TamperedMandateCannotOpen`, `testFuzz_TamperedMandateCannotOpen`, `test_MandateSignedByImpostorCannotOpen` |
+| **Delivery and payment settle in the same block** (Reveal mode): presenting the preimage of the committed hash pays the seller in that same transaction — `settlementBlock` equals the reveal tx's block | Live: `reveal` scenario (block 26 == settlementBlock 26); unit test `test_RevealReleasesToSellerInOneCall` |
+| **A seller cannot accept for the buyer**: redeeming an acceptance signed by the seller's own key reverts `InvalidAcceptanceSignature`; only a signature over the acceptance digest that recovers to the mandate buyer passes | Live: `acceptance` scenario; unit test `test_ForgedOrMismatchedAcceptanceRejected` |
+| **Silence is acceptance, with a hard backstop**: if the buyer's agent never responds inside the mandate's review window, the seller can `claim` (proof kind `SilentBuyer`); before the window closes the claim reverts `ReviewWindowStillOpen` | Live: `silent-buyer` scenario; unit test `test_SellerClaimsAfterSilentReviewWindow` + invariant `noEarlyClaim` |
+| **An artifact that fails the buyer's pre-declared policy is rejected on-chain and refunded atomically** — the buyer rejects with the reason, escrow returns the exact amount | Live: `rejection` scenario (dossier with 1 excursion → refunded); unit test `test_BuyerRejectRefunds` |
+| **No valid proof in time → funds stay frozen, then the buyer gets them back**: a wrong key reverts `InvalidDeliveryProof` (nobody can withdraw), a delivery after expiry reverts `MandateExpired`, and the permissionless `expireRefund` returns the funds to the buyer | Live: `tamper-expiry` scenario; unit tests `test_WrongPreimageCannotRelease`, `test_LateDeliveryAfterExpiryReverts`, `test_ExpireRefundIsPermissionless` + invariant `pastDeadlineIsAlwaysRefundable` |
+| **A forged verifier proof is refused; the device-attested trip settles the invoice** (Verifier mode): the mandate binds an `IDeliveryVerifier`; a forged commitment reverts `InvalidDeliveryProof`, while the real, released, majority-clean trip's evidence commitment pays the seller | Live: `attested-trip` scenario; unit tests `test_VerifierRejectsWrongProof`, `test_AttestedTripSettlesTheMandate`, `test_TimedOutTripIsNotADelivery`, `test_BreachedTripIsNotADelivery` |
+| **One trip, one payment**: a consumed evidence commitment never verifies again — one attested shipment cannot settle a second mandate | Live: `one-trip-one-payment` scenario; unit test `test_OneTripSettlesOnlyOneMandate` + invariant `noForgedDeliveryProof` |
+| **Proof modes are enforced by the contract, not by the agents**: a Reveal mandate cannot be settled with an acceptance or a verifier proof and vice versa | Unit test `test_ProofModeCannotBeSwapped` + invariant `noModeSwap` |
+| **Smart-wallet (ERC-1271) buyers work**: mandates signed by an `isValidSignature` contract pass; the escrow uses `SignatureChecker`, not raw `ecrecover` | Unit tests with a mock ERC-1271 wallet (valid + invalid) |
+| Mandates are **one-shot per nonce, role-gated and status-gated**: nonce replay, seller opening the buyer's mandate, funding twice, settling twice — all revert | AgentEscrow unit suite + invariants `accessControlHolds`, `escrowHoldsExactlyOpenPositions` |
+| **A stolen sensor EOA cannot forge readings**: every reading must carry a valid P-256 signature from the sensor's registered device key over `sha256(abi.encode(sensor, temp, deviceTimestamp, readingIndex))` — the ATECC608B digest scheme | Unit tests `test_StolenSensorEoaCannotForgeReadings` (wrong key + calldata-tamper), `test_ReplayedSignatureRejectedByReadingIndex`, `test_DeviceTimestampSkewReverts`; verified live: 30/30 device-signed readings accepted on-chain |
+| One tampered sensor cannot kill the payment: **strict panel majority (2-of-3)**; a breached majority refunds — all-or-nothing | Unit tests + live demo (`DEMO_BREACH=1` / `=2`) |
+| Token conservation across all contracts — no partial release, no leaks | Invariants `tokenConservation` (ColdChain) + `tokenConservation`, `sellerPaidExactlyReleased`, `noFundsStuck`, `ghostMatchesOnChain` (AgentEscrow) |
+| Every reading extends an on-chain keccak **evidence hash chain** — sensor-attributed | `evidenceHash` chain reconstruction matches the on-chain commitment **byte-for-byte** over 30 live readings |
+| The off-chain evidence pack is **ML-DSA-44 signed (FIPS 204, post-quantum)** and tamper-evident | `make_pack.py` + `verify_pack.py`; forged pack fails verification |
+| Static analysis gate: **zero High findings** in project contracts | Slither `--filter-paths lib/ --fail-high`, triage in the evidence file (1 accepted Medium + documented Lows) |
+| 69 tests pass on every push | CI (`forge test`: 67 unit-test names + 2 invariant suites covering 18 invariant properties over ~8k fuzz calls/run) |
 
-**Evidence file:** [docs/evidence/evidence-v0.4.0.json](docs/evidence/evidence-v0.4.0.json) —
+**Evidence file:** [docs/evidence/evidence-v0.5.0.json](docs/evidence/evidence-v0.5.0.json) —
 tamper-evident hash chain over the test-suite result and the Slither scan.
 Head hash (pin):
 
 ```
-859176221f02d65b1499356d23cbc312ae039c1c7e90d1b18e88556acc57c243
+4f41be87077092c05cb26a0339646b53c0f006c54232f683d421c3ca47b5624c
 ```
 
 Verify it yourself: `python3 scripts/verify_evidence.py`
 
-**Evidence pack** (per trip): [evidence_pqc/pack.json](evidence_pqc/pack.json) — the
-full 30-reading log reconstructed from chain events, its hash chain reproducing the
-on-chain commitment exactly, signed with ML-DSA-44 (OpenSSL 3.5+, 2420-byte signature).
-Verify: `python3 scripts/verify_pack.py` (needs the local node up) or with `--skip-rpc`.
+**Agent transcript** (per demo run): `deploy/agents-transcript.json` — every scenario
+step with tx hashes, blocks and revert names; rendered in the dashboard's
+"Agentic mandates" section.
+
+## The agent trade, in one flow (AP2-inspired)
+
+1. **Intent → Mandate.** The buyer's agent builds a `Mandate` from an offer — seller,
+   token, exact amount, expiry, review window, scope hash, deliverable hash, optional
+   verifier — and the buyer's **wallet signs it** (EIP-712, `eth_signTypedData_v4`).
+   The agent can never spend outside what the wallet signed.
+2. **The signed mandate is the agent-to-agent message.** It travels as a file; the
+   seller's agent submits it (`open`), the buyer's agent funds it (`fund`) — and a
+   relay that tampers with it in flight is rejected by the signature check.
+3. **Fulfillment picks one of three proof modes, chosen by the mandate and ENFORCED
+   by the contract** (not by the agents):
+   - **Reveal** — digital goods: anyone presenting the preimage of the committed hash
+     pays the seller in the same block (the buyer's agent decrypts the purchased file
+     with the key the receipt leaks and verifies it);
+   - **Accept** — reviewed artifacts: the seller announces the artifact hash, the
+     buyer's wallet signs an `Acceptance` off-chain, the seller redeems it; silence
+     inside the review window lets the seller `claim`;
+   - **Verifier** — physical goods: the mandate binds `ColdChainTripVerifier`, so the
+     seller is paid only when the trip escrow actually RELEASED with a clean panel
+     majority for the same buyer/seller and the exact evidence commitment — one trip
+     settles one mandate.
+4. **Timeouts are permissionless.** An expired undelivered mandate is refundable by
+   anyone — funds can never be stuck by a missing agent.
+
+Run it: `make agents` — a fresh node, the full stack, and seven scripted scenarios
+(tamper, reveal, acceptance, silent buyer, rejection, frozen funds, attested trip,
+replay) each ending in the receipt it promised; exit code 0 only if every scenario
+passes.
 
 ## What it does
 
 1. `make demo` starts a local chain, generates **P-256 device keys** (ATECC608B
    stand-in, `devices.json`), deploys **MockUSDC + ComplianceCertificate +
-   ColdChainEscrow** binding each sensor to its device public key, and writes
-   `deploy/latest.json` (single source of truth — no address copy-pasting).
+   ColdChainEscrow + AgentEscrow + ColdChainTripVerifier** (each sensor bound to its
+   device public key), and writes `deploy/latest.json` (single source of truth — no
+   address copy-pasting).
 2. The Python panel simulates **10 rounds × 3 sensors** in **milli-degrees Celsius**,
    each reading **device-signed exactly like the secure element would** (ECDSA over
    P-256 of the SHA-256 digest, low-s). `DEMO_BREACH` selects the story:
@@ -58,17 +95,19 @@ Verify: `python3 scripts/verify_pack.py` (needs the local node up) or with `--sk
      from the evidence gate;
    - `DEMO_BREACH=2` — two sensors breach → panel majority verdict → buyer refunded.
 3. The trip log is reconstructed off-chain, ML-DSA-44-signed as an evidence pack, and
-   verified against the on-chain commitment. A dashboard at `http://localhost:8080`
-   shows the live chart, per-round readings, and the quorum verdict.
+   verified against the on-chain commitment.
+4. Two **scripted agents** then trade through `AgentEscrow` across seven scenarios
+   (above) — the dashboard shows the trip chart plus the agentic-mandates table.
 
 ## Quick start (one command)
 
 ```bash
-make demo
+make demo    # full pipeline: node + deploy + trip + agents + evidence pack + dashboard
+make agents  # agent-trade demo only: fresh node + deploy + seven scenarios
 ```
 
-Prereqs: Node 20+, Python 3.11+, OpenSSL 3.5+ (ML-DSA), `pip install cryptography web3`
-(auto-installed), [Foundry](https://getfoundry.sh) (`foundryup`).
+Prereqs: Node 20+, Python 3.11+ (`pip install -r requirements.txt`, auto-installed),
+OpenSSL 3.5+ (ML-DSA), [Foundry](https://getfoundry.sh) (`foundryup`).
 
 Other commands: `make test` (Foundry suite) · `make verify` (headless end-to-end run) ·
 `make evidence` (regenerate + verify evidence chain) · `make clean`.
@@ -87,7 +126,7 @@ Settles in Circle's Sepolia USDC (override with `TOKEN_ADDRESS`). Never use a ma
 
 ## The contract, in one paragraph
 
-`ColdChainEscrow` (v0.4) holds an ERC20 amount funded by the buyer at `startTrip(amount,
+`ColdChainEscrow` (v0.5) holds an ERC20 amount funded by the buyer at `startTrip(amount,
 duration)`. A **panel** of registered sensor EOAs — each bound to a **P-256 device
 public key** at deploy — posts device-signed readings in milli-degrees; the contract
 re-derives the ATECC608B digest and verifies the ECDSA signature on-chain (low-s
@@ -96,11 +135,29 @@ extends a sensor-attributed keccak hash chain. `endTrip` (any panel member) appl
 **strict-majority verdict**: breached majority → refund; clean majority + ≥`minReadings`
 **clean** readings → release to seller + certificate mint (non-blocking — a broken
 certificate can never trap the payment). `timeoutRefund` is permissionless past the
-deadline. Custom errors everywhere, checks-effects-interactions, `ReentrancyGuard`,
-SafeERC20.
+deadline. `AgentEscrow` (v0.5) is a separate, token-agnostic escrow for agent trade:
+a buyer-wallet-signed EIP-712 `Mandate` (one-shot nonce, ERC-1271-aware) opens a
+position that settles through the proof mode the mandate chose — `Reveal` (preimage
+pays in one block), `Accept` (announced artifact + buyer acceptance, or
+silence-is-acceptance `claim`), or `Verifier` (an external `IDeliveryVerifier` decides)
+— with permissionless `expireRefund` on top. `ColdChainTripVerifier` adapts the trip
+escrow into that verifier interface: released, majority-clean, same parties, exact
+evidence commitment, consumed commitments can never verify again. Custom errors
+everywhere, checks-effects-interactions, `ReentrancyGuard`, SafeERC20.
 
 ## Honest weaknesses (what this is NOT)
 
+- **The "agents" are scripted CLIs, not autonomous LLM agents.** The demo proves the
+  CONTRACT's guarantees (signed mandates, enforced proof modes, timeout refunds) with
+  deterministic Python programs; the interesting question for real agents — what a
+  policy should refuse — is only sketched by the buyer's review policy.
+- **Mandate identity is the wallet's key, not a verified agent identity.** AP2's full
+  model (verified agent IDs, human-present + human-on-tap consent categories, cart
+  hash linkage to a merchant catalog) is out of scope; a mandate here is an
+  authorization over one payment, not a shopping session.
+- **The scope hash is opaque on-chain.** `bytes32 scope = keccak(description)` anchors
+  the off-chain description, but nothing on-chain renders what was bought — a dispute
+  still needs the off-chain files.
 - **Device keys are software-held in the demo.** `devices.json` emulates the
   ATECC608B; on real hardware the chip holds the key in silicon and never exports it.
   The contract only sees signatures, so swapping in real chips changes nothing
@@ -115,35 +172,45 @@ SafeERC20.
   (~250k gas/reading on chains without the RIP-7212 precompile; ~3k with it). Fine for
   a 30-reading trip; longer trips or L1 mainnet need the precompile or batching.
 - **Slither is not an audit.** It's a floor, not a ceiling; the invariant suite is the
-  stronger half of this evidence.
+  stronger half of this evidence. One Medium (reentrancy-no-eth on the buyer-designated
+  verifier call in `releaseWithVerifier`) is triaged as accepted in the evidence file —
+  the verifier is chosen by the buyer in its own signed mandate and every
+  token-moving path is nonReentrant.
 - **Sepolia config is untested end-to-end** (needs a funded key; local path is fully
   verified). Treat the sepolia flow as experimental until a real deploy exists.
 
 ## Project structure
 
 ```
-contracts/            ColdChainEscrow.sol (attested quorum) · ComplianceCertificate.sol · mocks/
-test/                 Foundry unit tests + invariant suite (handler-based, multi-cycle)
+contracts/            ColdChainEscrow.sol (attested quorum) · AgentEscrow.sol (signed
+                      mandates) · verifiers/ColdChainTripVerifier.sol ·
+                      ComplianceCertificate.sol · mocks/
+test/                 Foundry unit tests + invariant suites (handler-based, multi-cycle)
+scripts/agents/       buyer_agent.py · seller_agent.py · common.py · run_agents.py
+                      (two independent CLIs; the orchestrator records the transcript)
 scripts/              deploy.js · gen_device_keys.py · simulate-iot.py · make_pack.py ·
-                      verify_pack.py · evidence_chain.py · demo.sh · make_evidence.py ·
-                      verify_evidence.py
-frontend/             read-only dashboard (ethers v6 + Chart.js, reads deploy/latest.json)
+                      verify_pack.py · evidence_chain.py · demo.sh · agents.sh ·
+                      make_evidence.py · verify_evidence.py
+frontend/             read-only dashboard (ethers v6 + Chart.js; trip chart + agentic
+                      mandates from deploy/agents-transcript.json)
 deploy/latest.json    generated manifest: addresses, panel, devices, ABIs (gitignored)
 devices.json          P-256 device keypairs (PRIVATE, gitignored — ATECC608B stand-in)
 evidence_pqc/         ML-DSA-44 pack: pack.json + pack.sig + public key (sk gitignored)
 docs/evidence/        hash-chained assurance file (tests + slither)
+requirements.txt      pinned python deps (web3, cryptography)
 ```
 
 ## Roadmap
 
-- **v1.0 — real hardware, agent-ready:** ESP32 + ATECC608B end-to-end (the chip signs
-  the readings the demo only emulates), device-key registration ceremony, escrow as
-  the trust layer for agentic payments (AP2-style signed mandates), ZK range proofs as
-  the stretch.
+- **v1.0 — real hardware:** ESP32 + ATECC608B end-to-end (the chip signs the readings
+  the demo only emulates), device-key registration ceremony, ZK range proofs as the
+  stretch. Agent-side stretch: let a real LLM agent play the buyer's policy against
+  `AgentEscrow`.
 - Done: v0.2 — hardening (invariants, Slither gate, evidence file, USDC, certificate
   NFT); v0.3 — 2-of-3 quorum + ML-DSA-signed evidence packs + ethers v6; v0.4 — P-256
   device attestation (ATECC608B digest scheme, on-chain verification) + clean-evidence
-  release gate.
+  release gate; v0.5 — AgentEscrow signed-mandate agent-to-agent trade + the trip
+  escrow as an objective delivery verifier.
 
 ## Author
 

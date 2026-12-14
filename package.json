@@ -1,7 +1,7 @@
 {
   "name": "pharma-escrow-demo",
-  "version": "0.4.0",
-  "description": "Cold-chain pharma micro-escrow: USDC-settled, evidence-hashed, fuzz-proven IoT escrow",
+  "version": "0.5.0",
+  "description": "Cold-chain pharma micro-escrow: USDC-settled, evidence-hashed, fuzz-proven IoT escrow, plus AP2-style signed-mandate agent-to-agent trade",
   "main": "index.js",
   "scripts": {
     "node": "hardhat node",
@@ -9,6 +9,7 @@
     "test": "forge test",
     "demo": "bash scripts/demo.sh --keep",
     "verify": "bash scripts/demo.sh",
+    "agents": "bash scripts/agents.sh",
     "evidence": "python3 scripts/make_evidence.py && python3 scripts/verify_evidence.py"
   },
   "keywords": [],

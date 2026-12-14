@@ -15,6 +15,7 @@ import json
 import subprocess
 import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
 ACCEPTED_FINDINGS = [
     {
@@ -103,6 +104,37 @@ ACCEPTED_FINDINGS = [
             "and the mint is wrapped in try/catch so a failure cannot trap the payment."
         ),
     },
+    {
+        "check": "reentrancy-no-eth (Medium) + reentrancy-benign (Low)",
+        "location": "contracts/AgentEscrow.sol :: releaseWithVerifier (external verifier call)",
+        "decision": "accepted",
+        "justification": (
+            "The external call is IDeliveryVerifier(r.verifier).verify(...) — a contract "
+            "the BUYER chose inside its signed mandate, so the code that runs mid-call "
+            "was designated by the only party whose funds are exposed. Every "
+            "token-moving entrypoint (fund, releaseWithPreimage, releaseWithVerifier, "
+            "releaseWithAcceptance, accept, claim, expireRefund) is nonReentrant, so a "
+            "reentrant verifier can neither re-enter settlement nor move any other "
+            "mandate's tokens; _release applies checks-effects (status, counters, "
+            "receipt) before the transfer. Worst case: the buyer sabotages its own "
+            "mandate by picking a malicious verifier — no cross-mandate or seller "
+            "escalation exists."
+        ),
+    },
+    {
+        "check": "timestamp (Low)",
+        "location": "contracts/AgentEscrow.sol :: expiry / review-window checks "
+                    "(open, fund, deliver, claim, releaseWith*, expireRefund)",
+        "decision": "accepted",
+        "justification": (
+            "Mandate expiry and review windows are minutes-to-days-scale deadlines; "
+            "miner timestamp manipulation (~15 s) is immaterial at that scale. An "
+            "earlier-than-real expiry only unfreezes funds back to the buyer "
+            "(permissionless refund); a window closing ~15 s early can only let a "
+            "seller claim a mandate the buyer had a full chance to reject — and "
+            "silence-is-acceptance is the designed settlement rule (foundry-tested)."
+        ),
+    },
 ]
 
 
@@ -117,28 +149,33 @@ def sha(b: bytes) -> str:
 
 
 def parse_test_summary(out: str) -> dict:
-    """Count real results from `forge test` output instead of trusting the first
-    'Suite result' line (that regex once recorded 16 when the true total was 21)."""
+    """Use forge's own suite summary ('Ran 5 test suites …: N tests passed, M failed')
+    as the headline count — invariant suites print one PASS line per phase, so
+    distinct-name counting drifts. Name counts are kept as auxiliary fields.
+    Note: unit tests print `[PASS] name(args)`, invariant functions print
+    `[PASS] invariant_name` without parens (Foundry 1.x)."""
     import re
-    passed = re.findall(r"^\[PASS\] (\w+)\(", out, flags=re.M)
+    m = re.search(r"Ran \d+ test suites [^:]*: (\d+) tests passed, (\d+) failed", out)
+    passed = set(re.findall(r"^\[PASS\] (\w+)[(\s]", out, flags=re.M))
     failed = re.findall(r"^\[FAIL", out, flags=re.M)
-    if passed or failed:
-        unit = sum(1 for name in passed if name.startswith("test"))
-        inv = sum(1 for name in passed if name.startswith("invariant"))
-        return {
-            "tests_passed": len(passed),
-            "tests_failed": len(failed),
-            "unit_tests": unit,
-            "invariant_tests": inv,
-        }
-    return {"tests_passed": 0, "tests_failed": 0, "parse_error": True}
+    return {
+        "tests_passed": int(m.group(1)) if m else len(passed),
+        "tests_failed": int(m.group(2)) if m else len(failed),
+        "unit_test_names": sum(1 for n in passed if n.startswith("test")),
+        "invariant_property_names": sum(1 for n in passed if n.startswith("invariant")),
+        "parse_error": not m and not passed,
+    }
 
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--version", default="v0.2.1")
+    ap.add_argument("--version", default=None,
+                    help="defaults to the package.json version (prefixed with v)")
     ap.add_argument("--out", default="docs/evidence")
     args = ap.parse_args()
+    if args.version is None:
+        pkg = json.loads((Path(__file__).resolve().parents[1] / "package.json").read_text())
+        args.version = "v" + pkg["version"]
 
     entries = []
 
@@ -175,31 +212,50 @@ def main() -> int:
         "exit_code": rc,
         **summary,
         "claim": (
-            f"All settlement rules hold: {summary.get('unit_tests', '?')} unit tests and "
-            f"{summary.get('invariant_tests', '?')} invariants pass "
-            f"({summary.get('tests_passed', '?')} total), including the 2-of-3 panel "
-            "quorum verdict (one tampered sensor cannot kill the payment, a breached "
-            "majority refunds), P-256 device attestation (stolen sensor EOA, replay, "
-            "clock-skew and calldata-tamper rejections), the clean-evidence release "
-            "gate (a chatty compromised sensor cannot back the evidence), "
-            "all-or-nothing settlement, token conservation, permissionless timeout "
-            "refund, and ghost/on-chain state sync."
+            f"All settlement rules hold: forge reports {summary.get('tests_passed', '?')} "
+            f"tests passed / {summary.get('tests_failed', '?')} failed — {summary.get('unit_test_names', '?')} "
+            f"distinct unit-test names and {summary.get('invariant_property_names', '?')} "
+            "invariant properties (invariant suites print one PASS line per phase, so "
+            "forge counts each suite once). ColdChainEscrow: the 2-of-3 "
+            "panel quorum verdict (one tampered sensor cannot kill the payment, a "
+            "breached majority refunds), P-256 device attestation (stolen sensor EOA, "
+            "replay, clock-skew and calldata-tamper rejections), the clean-evidence "
+            "release gate, all-or-nothing settlement, token conservation, "
+            "permissionless timeout refund. AgentEscrow: EIP-712 mandate digests, "
+            "signature enforcement (ECDSA + ERC-1271 smart wallets), proof-mode "
+            "lock-in (a Reveal mandate cannot be settled with an acceptance or a "
+            "verifier proof and vice versa), one-shot buyer nonces, review-window "
+            "claim after silence, permissionless expiry refund, role and status "
+            "gates, reentrancy. ColdChainTripVerifier: only a released, "
+            "majority-clean trip to the same buyer/seller with the exact evidence "
+            "commitment verifies, and a consumed commitment never verifies again."
         ),
     })
 
     # 2. static analysis — dependency internals (lib/) are filtered out of the
     # gate; --fail-high makes the exit code meaningful (Slither's default exit
     # 255 means "any findings exist", which would fail CI forever regardless
-    # of severity). Identical flags to the CI step for parity.
-    rc, out = run(["slither", ".", "--json", "/tmp/slither_evidence.json",
+    # of severity). Identical flags to the CI step for parity. Slither refuses
+    # to overwrite an existing --json path, so always use a fresh temp file.
+    import tempfile
+    import os as _os
+    fd, slither_json = tempfile.mkstemp(suffix=".json", prefix="slither_evidence_")
+    _os.close(fd)
+    _os.unlink(slither_json)  # slither wants the path, not an existing empty file
+    rc, out = run(["slither", ".", "--json", slither_json,
                    "--compile-force-framework", "Foundry",
                    "--filter-paths", "lib/", "--fail-high"])
     findings = []
     try:
-        raw = json.load(open("/tmp/slither_evidence.json"))
+        raw = json.load(open(slither_json))
         findings = raw.get("results", {}).get("detectors", [])
     except Exception as e:  # noqa: BLE001
         print(f"warning: could not read slither json: {e}", file=sys.stderr)
+    finally:
+        try:
+            _os.unlink(slither_json)
+        except OSError:
+            pass
     own = [f for f in findings if any(
         not el.get("source_mapping", {}).get("is_dependency", False)
         for el in f.get("elements", [])
@@ -216,12 +272,14 @@ def main() -> int:
         "findings_project_contracts": dict(own_counts),
         "accepted_findings": ACCEPTED_FINDINGS,
         "claim": (
-            "Zero High/Medium findings in project contracts at the CI gate "
-            "(--filter-paths lib/ --fail-high). Residual Lows and Informationals "
-            "(deadline + device-clock timestamps, address(0) certificate sentinel, "
-            "constructor complexity, a micro-optimization hint) are documented as "
-            "accepted below; the OpenZeppelin Math.mulDiv 'incorrect-exp' High is the "
-            "known Slither false positive on intentional XOR."
+            "Zero High findings in project contracts at the CI gate "
+            "(--filter-paths lib/ --fail-high). The one Medium (reentrancy-no-eth on "
+            "AgentEscrow.releaseWithVerifier — a buyer-designated verifier contract "
+            "called before state effects) and the residual Lows (mandate deadline "
+            "timestamps, address(0) certificate sentinel, benign reentrancy on the "
+            "same verifier call, a micro-optimization hint) are documented as "
+            "accepted below; the OpenZeppelin Math.mulDiv 'incorrect-exp' High is "
+            "the known Slither false positive on intentional XOR."
         ),
     })
 

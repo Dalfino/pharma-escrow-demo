@@ -199,7 +199,7 @@ async function main() {
     console.log("NOTE: certificate metadata base URI is a placeholder — set CERT_BASE_URI for a live chain");
   }
   const cert = await hre.ethers.getContractFactory("ComplianceCertificate")
-    .then((f) => deployRobust(f, CERT_BASE_URI)));
+    .then((f) => deployRobust(f, CERT_BASE_URI));
   await cert.waitForDeployment();
   const certAddress = await cert.getAddress();
 
@@ -209,8 +209,8 @@ async function main() {
     ? new hre.ethers.Wallet(keyset.accounts.buyer.privateKey, hre.ethers.provider)
     : buyer;
   const escrow = await hre.ethers.getContractFactory("ColdChainEscrow")
-    .then((f) => f.connect(escrowSender)
-      deployRobust(f, tokenAddress, seller.address, PANEL, devices, certAddress, MIN_READINGS, MAX_TRIP_DURATION));
+    .then((f) => deployRobust(f.connect(escrowSender), tokenAddress, seller.address, PANEL,
+      devices, certAddress, MIN_READINGS, MAX_TRIP_DURATION));
   await escrow.waitForDeployment();
   const escrowAddress = await escrow.getAddress();
 
@@ -229,7 +229,7 @@ async function main() {
   await agentEscrow.waitForDeployment();
   const agentEscrowAddress = await agentEscrow.getAddress();
   const tripVerifier = await hre.ethers.getContractFactory("ColdChainTripVerifier")
-    .then((f) => deployRobust(f, agentEscrowAddress, escrowAddress)));
+    .then((f) => deployRobust(f, agentEscrowAddress, escrowAddress));
   await tripVerifier.waitForDeployment();
   const tripVerifierAddress = await tripVerifier.getAddress();
   console.log("AgentEscrow deployed to:", agentEscrowAddress,

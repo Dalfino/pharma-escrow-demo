@@ -30,7 +30,9 @@ jobs:
 
       - name: Firmware digest cross-check (host-compiled)
         # the ESP32 digest path must byte-match the contract's abi.encode scheme
-        run: python3 scripts/verify_firmware_digest.py
+        run: |
+          pip install -q eth-abi
+          python3 scripts/verify_firmware_digest.py
 
       - name: Install Slither
         run: pip install slither-analyzer

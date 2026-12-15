@@ -197,7 +197,7 @@ async function main() {
       tokenKind = "mock";
     }
     await token.mint(buyer.address, hre.ethers.parseUnits("10000", 6));
-    console.log("MockUSDC (DEMO TOKEN) deployed:", tokenAddress, "(minted 10,000 mUSDC to buyer)");
+    console.log(`Token (${tokenKind}) deployed: ${tokenAddress} (minted 10,000 ${tokenKind === "x402" ? "xUSDC" : "mUSDC"} to buyer)`);
   } else {
     if (!tokenAddress) {
       throw new Error("TOKEN_ADDRESS not set for network " + network);

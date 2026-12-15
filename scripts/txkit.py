@@ -117,6 +117,11 @@ def send_with_key(w3: Web3, build_fn, from_addr: str) -> "object":
             if ("429" in err or "rate" in err or "too many" in err) and attempt < 2:
                 time.sleep(5)
                 continue
+            if "nonce" in err and attempt < 2:
+                # load-balanced RPCs disagree on the account nonce — refetch
+                # pending and resend (a too-low tx never entered the mempool)
+                base["nonce"] = w3.eth.get_transaction_count(from_addr, "pending")
+                continue
             raise
         time.sleep(TX_PAUSE)
         try:

@@ -266,9 +266,9 @@ class Chain:
         raw = self.agent_escrow.functions.getMandate(mandate_id).call()
         if isinstance(raw, dict):
             return dict(raw)
-        fields = ["buyer", "seller", "token", "verifier", "amount", "scope",
-                  "deliverableHash", "expiry", "reviewWindow", "deliveredAt",
-                  "deliveredHash", "status", "settlementBlock"]
+        fields = ["buyer", "seller", "token", "verifier", "amount", "locked",
+                  "scope", "deliverableHash", "expiry", "reviewWindow",
+                  "deliveredAt", "deliveredHash", "status", "settlementBlock"]
         return dict(zip(fields, raw))
 
 

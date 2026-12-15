@@ -117,6 +117,14 @@ def send_with_key(w3: Web3, build_fn, from_addr: str) -> "object":
             if ("429" in err or "rate" in err or "too many" in err) and attempt < 2:
                 time.sleep(5)
                 continue
+            if "underpriced" in err and attempt < 2:
+                # a same-nonce tx is pending with >= our fee — replace-by-fee
+                # at +30% (this is how concurrent retries of the same op recover)
+                fee = int(tx.get("maxFeePerGas", w3.eth.gas_price))
+                base["maxFeePerGas"] = int(fee * 1.3) + 1
+                base["maxPriorityFeePerGas"] = int(
+                    tx.get("maxPriorityFeePerGas", w3.to_wei(2, "gwei")) * 1.3) + 1
+                continue
             if "nonce" in err and attempt < 2:
                 # load-balanced RPCs disagree on the account nonce — refetch
                 # pending and resend (a too-low tx never entered the mempool)

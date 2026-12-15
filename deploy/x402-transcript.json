@@ -1,10 +1,10 @@
 {
   "what": "x402 v2: discovery + dossier + pay-per-proof reading disclosure, all settled on-chain over EIP-3009",
-  "buyer": "0x70997970C51812dc3A010C7d01b50e0d17dc79C8",
-  "chain": "eip155:31337",
-  "token": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
-  "dossierTx": "6949574783ca346292fd6e78bcc064b66f98c2a55a2b2bf635cb7762472b175a",
-  "proofPurchaseTx": "6564f742e71e6fdb7dcf5beab04876e6587717db400f9dae8ea4c95f070de6b7",
+  "buyer": "0x425846C95c5ED7054C5d1768CB0476f84bE42399",
+  "chain": "eip155:11155111",
+  "token": "0x231aC59b2bd3a85Af88E1F148964CBE162e8bCd0",
+  "dossierTx": "7abbd422adb8338763b6fbaaf2317f276c1dfd663742fdaf7f6b9328c2c307ea",
+  "proofPurchaseTx": "26eda3058dcb4d6d09361ac689d85a975b66a54eabf5aaf0fbc2851ee1d61eca",
   "proofOnChainVerified": true,
   "forgedLeafRefused": true,
   "replayRefused": true,
@@ -22,7 +22,7 @@
     {
       "step": "settle-dossier",
       "status": 200,
-      "tx": "6949574783ca346292fd6e78bcc064b66f98c2a55a2b2bf635cb7762472b175a",
+      "tx": "7abbd422adb8338763b6fbaaf2317f276c1dfd663742fdaf7f6b9328c2c307ea",
       "amount": "2500000"
     },
     {
@@ -33,15 +33,15 @@
     {
       "step": "settle-proof",
       "status": 200,
-      "tx": "6564f742e71e6fdb7dcf5beab04876e6587717db400f9dae8ea4c95f070de6b7",
+      "tx": "26eda3058dcb4d6d09361ac689d85a975b66a54eabf5aaf0fbc2851ee1d61eca",
       "amount": "1000000"
     },
     {
       "step": "onchain-verify",
       "ok": true,
       "forged": false,
-      "tripId": "0xd0d0a2e32406cc7376c779ec6abe9baf0e483680be5582c1a6c8d2c523c5e6f8",
-      "leaf": "0x7ca7d6a13f74b718c2c1d12224fbabc3670051cf1060f2d7fb37f5981aebcf8e",
+      "tripId": "0x9c7c0e8d52210841415798f7da01efbdce8edd22956666844930cc5da3d8ad90",
+      "leaf": "0x7983b0f0b223cc9e112c1ae1f4817c82f2d97e03a84bdd34ae71d06392936083",
       "celsiusMilli": 8300,
       "index": 3
     },
@@ -52,5 +52,5 @@
       "error": "settlement_failed: AuthorizationAlreadyUsed"
     }
   ],
-  "at": 1797345505
+  "at": 1797347340
 }

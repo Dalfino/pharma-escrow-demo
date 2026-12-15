@@ -103,7 +103,11 @@ PRICE_PROOF = 1_000_000    # 1.0 mUSDC
 
 # The demo trip the seller owns: same shape as the agents' scripted trip —
 # 3 sensors, one excursion. Committed as a Merkle ROOT; nothing is revealed.
-DEMO_TRIP = "0x" + keccak(text="trip-v08-demo-shanghai-lyon").hex()
+# LIVE LESSON (v0.8.0): the first live commit used wall-clock reading
+# timestamps, so a seller restart could rebuild a DIFFERENT tree against the
+# immutable committed root. Trip ids and their readings must be DETERMINISTIC —
+# takenAt is derived from the trip id itself, never from time.time().
+DEMO_TRIP = "0x" + keccak(text="trip-v08.1-demo-shanghai-lyon").hex()
 
 
 class Seller:
@@ -126,7 +130,7 @@ class Seller:
     def _prepare_trip(self):
         """Build the reading set and commit the trip's Merkle root on-chain
         (idempotent: skip if this trip is already committed)."""
-        base_t = int(time.time()) - 7200
+        base_t = int(DEMO_TRIP[2:10], 16)  # deterministic: restart-safe tree
         self.readings = [
             {"tripId": DEMO_TRIP, "sensor": self.sensors[0], "celsiusMilli": 4100,
              "takenAt": base_t + 60, "tag": None},

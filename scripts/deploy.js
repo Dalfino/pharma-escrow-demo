@@ -180,13 +180,22 @@ async function main() {
     tokenKind = "mock";
     console.log("MockUSDC deployed:", tokenAddress, "(minted 10,000 USDC to buyer)");
   } else if (network === "sepolia" && !tokenAddress) {
-    // demo token: publicly mintable MockUSDC, clearly labeled — a real-network run
+    // demo token: publicly mintable, clearly labeled — a real-network run
     // without an already-funded USDC balance. Set TOKEN_ADDRESS for real USDC.
-    token = await hre.ethers.getContractFactory("MockUSDC").then((f) =>
-      deployRobust(f, "Demo USDC (pharma-escrow demo)", "mUSDC", 6));
-    await token.waitForDeployment();
-    tokenAddress = await token.getAddress();
-    tokenKind = "mock";
+    // TOKEN_KIND=x402 picks the EIP-3009 rail (x402 "exact" scheme settlement).
+    if (process.env.TOKEN_KIND === "x402") {
+      token = await hre.ethers.getContractFactory("X402Token").then((f) =>
+        deployRobust(f, "Demo xUSDC (pharma-escrow x402)", "xUSDC", 6));
+      await token.waitForDeployment();
+      tokenAddress = await token.getAddress();
+      tokenKind = "x402";
+    } else {
+      token = await hre.ethers.getContractFactory("MockUSDC").then((f) =>
+        deployRobust(f, "Demo USDC (pharma-escrow demo)", "mUSDC", 6));
+      await token.waitForDeployment();
+      tokenAddress = await token.getAddress();
+      tokenKind = "mock";
+    }
     await token.mint(buyer.address, hre.ethers.parseUnits("10000", 6));
     console.log("MockUSDC (DEMO TOKEN) deployed:", tokenAddress, "(minted 10,000 mUSDC to buyer)");
   } else {

@@ -49,8 +49,8 @@ def ctor_args(name: str) -> str:
     if name == "escrow":
         from eth_abi import encode
         sensors = [KEYSET["accounts"][f"sensor{i}"]["address"] for i in (1, 2, 3)]
-        devices = [[(sensor, bytes.fromhex(d["qxHex"]), bytes.fromhex(d["qyHex"]))
-                    for sensor, d in zip(sensors, MANIFEST["devices"])]]
+        devices = [(sensor, bytes.fromhex(d["qxHex"]), bytes.fromhex(d["qyHex"]))
+                   for sensor, d in zip(sensors, MANIFEST["devices"])]
         return "0x" + encode(
             ["address", "address", "address[]",
              "(address,bytes32,bytes32)[]", "address", "uint256", "uint256"],

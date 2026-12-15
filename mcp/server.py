@@ -124,7 +124,7 @@ def call_tool(name: str, args: dict) -> str:
         try:
             sys.path.insert(0, str(ROOT / "scripts"))
             from web3 import Web3
-            w3 = Web3(Web3.HTTPProvider(RPC_URL, pox_timeout=10))
+            w3 = Web3(Web3.HTTPProvider(RPC_URL, request_kwargs={"timeout": 15}))
             blk = w3.eth.get_block("latest")
             out = {"chainId": w3.eth.chain_id, "block": blk["number"],
                    "baseFeeGwei": (blk["baseFeePerGas"] / 1e9)

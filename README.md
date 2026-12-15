@@ -1,4 +1,4 @@
-# Pharma Cold-Chain Micro-Escrow — v0.6
+# Pharma Cold-Chain Micro-Escrow — v0.7
 
 A proof-of-concept for **IoT-triggered DeFi escrow**: temperature telemetry from a
 panel of pharmaceutical shipment sensors controls whether a stablecoin payment is
@@ -12,6 +12,16 @@ transition from **IoT & Data Engineering** into **Real-World Asset (RWA) Tokeniz
 in banking.
 
 ![Demo](demo.gif)
+
+## What v0.7 adds (all shipped, all tested)
+
+| Feature | What it is | Receipt |
+|---|---|---|
+| **x402-native rail** | `X402Token` implements the full EIP-3009 surface — an HTTP-402 seller settles a payment from ONE buyer signature, no allowance, no buyer gas. `x402/seller_api.py` serves the cold-chain dossier behind a 402 challenge; the demo replays the payment header and the burned nonce refuses it | 11 forge tests (forged/expired/replay/cancel/cross-authorizer) + end-to-end anvil smoke: challenge → settle → replay 402 |
+| **MCP server** | `mcp/server.py` — a stdio Model-Context-Protocol server with 7 read-only tools (manifest, addresses, transcripts, x402 status, mandate inspection, network facts). Zero signing keys by design: an LLM can audit the live escrow without being able to move money | `mcp/selftest.py` green incl. key-leak guard |
+| **Weird-token resistance** | `AgentEscrow` locks the balance DELTA — fee-on-transfer/rebasing tokens can never promise a payout the escrow does not hold; the reentrant-ERC20 mock forced a real CEI-order fix in `fund()` | 5 `WeirdTokens` tests |
+| **Volume stress** | 50-mandate interleaved settlement, single-buyer churn, 10-buyers×5-mandates race, pinned gas ceiling (<1.2M per open+fund+settle) | 4 `Stress` tests |
+| **Ecosystem position** | `docs/ECOSYSTEM.md` — papers (FIPS 204, Fireblocks 1.23M-gas ML-DSA benchmark), the agentic-payments standards war, RWA scale, full SWOT | written from a 2026-12 research sweep |
 
 ## Live deployment (v0.6.0 — real Sepolia, chain 11155111)
 

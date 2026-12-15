@@ -91,7 +91,8 @@ contract AgentEscrow is ReentrancyGuard {
         address seller;
         address token;
         address verifier;
-        uint256 amount;
+        uint256 amount;          // contractual amount; the escrow may hold less
+        uint256 locked;          // tokens actually pulled in (amount - any transfer fee)
         bytes32 scope;
         bytes32 deliverableHash;
         uint64 expiry;
@@ -280,11 +281,20 @@ contract AgentEscrow is ReentrancyGuard {
         if (msg.sender != r.buyer) revert OnlyBuyer(msg.sender);
         if (block.timestamp >= r.expiry) revert MandateExpired(r.expiry, block.timestamp);
 
-        r.status = Status.Funded;
-        emit MandateFunded(id, r.buyer, r.amount);
         // msg.sender is provably the mandate buyer (OnlyBuyer above); pulling from
         // msg.sender instead of r.buyer keeps the transfer source trivially local.
+        // Balance-delta accounting: the escrow locks what actually LANDED, so
+        // fee-on-transfer / rebasing tokens can never promise a payout the
+        // escrow does not hold (the fee is borne by the mandate, never minted
+        // out of thin air and never borrowed from another mandate).
+        // Effects land AFTER the external call: during the pull the status is
+        // still Open, so a reentrant settle attempt dies on the status gate
+        // (and a reentrant fund dies on this function's nonReentrant guard).
+        uint256 balBefore = IERC20(r.token).balanceOf(address(this));
         IERC20(r.token).safeTransferFrom(msg.sender, address(this), r.amount);
+        r.status = Status.Funded;
+        r.locked = IERC20(r.token).balanceOf(address(this)) - balBefore;
+        emit MandateFunded(id, r.buyer, r.amount);
     }
 
     // ------------------------------------------------- fulfillment: reveal
@@ -402,7 +412,7 @@ contract AgentEscrow is ReentrancyGuard {
         r.settlementBlock = uint64(block.number);
         releasedCount += 1;
         emit MandateReleased(id, r.seller, r.amount, kind, uint64(block.number));
-        IERC20(r.token).safeTransfer(r.seller, r.amount);
+        IERC20(r.token).safeTransfer(r.seller, r.locked);
     }
 
     function _refund(bytes32 id, Record storage r, string memory reason) private {
@@ -410,7 +420,7 @@ contract AgentEscrow is ReentrancyGuard {
         r.settlementBlock = uint64(block.number);
         refundedCount += 1;
         emit MandateRefunded(id, r.buyer, r.amount, reason, uint64(block.number));
-        IERC20(r.token).safeTransfer(r.buyer, r.amount);
+        IERC20(r.token).safeTransfer(r.buyer, r.locked);
     }
 
     /// @notice Tokens currently held in escrow for `token`.

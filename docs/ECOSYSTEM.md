@@ -112,13 +112,25 @@ off-chain protocol specs paper over.
 > attested service with a signed, revocable, auditable mandate — settles on a
 > public chain — and any LLM can verify the whole story over MCP, keylessly.
 
-## 6. Roadmap deltas from this analysis
+## 6. Roadmap deltas — status after v0.8.0
 
-1. Base Sepolia deployment (RIP-7212 precompile benchmark vs. our 0.9M-gas
-   fallback) — needs only a Base faucet dose.
-2. x402 multi-resource facilitator (v0.8).
-3. ML-DSA-44 on-chain verifier experiment targeting the 1.23M-gas benchmark.
-4. AP2 conformance: map AP2 cart-mandate fields onto `AgentEscrow.Mandate`
-   and publish the mapping table.
-5. DSCSA/EPCIS scope mapping document for pharma buyers.
-6. CI job: nightly Sourcify retry until verification closes.
+1. ~~x402 multi-resource facilitator~~ **SHIPPED v0.8** (discovery catalog +
+   dossier + paid proofs; full facilitator-as-a-service for third-party
+   payTo still open).
+2. ~~Pay-per-proof selective disclosure~~ **SHIPPED v0.8** (EvidenceMerkle +
+   x402 reading-proof marketplace; on-chain consumer seam via
+   ExcursionInsuranceGate). Academic selective disclosure exists (NDSS'26,
+   identity attributes); monetized, chain-verifiable physical-evidence
+   disclosures do not — that is the moat.
+3. ~~Gas benchmark vs Fireblocks 1.23M~~ **SHIPPED v0.8** (docs/GAS.md,
+   measured: 3.7k proof, 32k settlement, 38×/332× framing).
+4. Base Sepolia deployment (RIP-7212 precompile) — needs a Base faucet dose;
+   the P-256 path there collapses ~300× and would make per-reading
+   attestation cheaper than a Merkle proof is today.
+5. AP2 conformance: map AP2 cart-mandate fields onto `AgentEscrow.Mandate`
+   and publish the mapping table (AP2 defines mandates; we enforce them).
+6. DSCSA/EPCIS scope mapping document for pharma buyers.
+7. x402-foundation conformance: the standard moved to an open foundation
+   (x402-foundation/x402) — track the spec repo, run their examples against
+   our seller, contribute the EIP-3009-on-arbitrary-token case we prove.
+8. Nightly Sourcify retry until the live deployment's verification closes.

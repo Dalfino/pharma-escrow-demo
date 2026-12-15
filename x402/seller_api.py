@@ -1,48 +1,57 @@
 #!/usr/bin/env python3
-"""x402 seller API — an HTTP resource that charges per request, settled on-chain.
+"""x402 multi-resource seller API — HTTP-402 payment-gated resources, settled on-chain.
 
-Implements the x402 "exact" scheme over our EIP-3009 token (X402Token):
+Implements the x402 "exact" scheme over the EIP-3009 token (X402Token):
 
-  1. Client GETs /dossier → server answers 402 with a machine-readable payment
-     challenge (scheme, network, asset, payTo, maxAmountRequired, EIP-712 extra).
-  2. Client re-GETs with X-PAYMENT: one buyer signature over
+  1. Client GETs a resource → 402 with a machine-readable payment challenge.
+  2. Client re-GETs with X-PAYMENT: ONE buyer signature over
      TransferWithAuthorization(from, to, value, validAfter, validBefore, nonce).
-  3. Server verifies the header against the challenge (fields, window,
-     signature recovery), pre-simulates the settlement (nonce replay / already
-     used / expired), then settles ON-CHAIN by submitting the authorization
-     itself — the buyer never needed gas and never gave an allowance.
-  4. Server serves the paid resource + an X-PAYMENT-RESPONSE settlement header.
+  3. Server verifies (fields, window, signature recovery), pre-simulates
+     (replay/expiry/already-used), then settles ON-CHAIN by submitting the
+     authorization itself — the buyer never needed gas, never gave an allowance.
+  4. Server serves the paid resource + X-PAYMENT-RESPONSE settlement header.
 
-No API key, no facilitator service: the seller IS the facilitator, the
-signature IS the allowance. Run with RPC_URL pointing at anvil for offline
-demos or at a Sepolia RPC for the real thing.
+Resources:
+  /.well-known/x402              free discovery catalog
+  /dossier                       2.5 mUSDC — the cold-chain dossier
+  /reading-proof/<trip>/<idx>    1.0 mUSDC — ONE Merkle-disclosed reading with
+                                 its on-chain-verifiable inclusion proof
+  /verify?trip&leaf&proof...     free — on-chain inclusion check for auditors
+
+The reading-proof resource is the pay-per-proof privacy model: the whole trip
+is committed as a single Merkle root (nothing revealed), individual readings
+become purchasable disclosures verifiable by anyone — or any contract — on-chain.
 """
 
 import base64
 import json
-import threading
 import os
 import sys
+import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "x402"))
 
 from eth_abi import encode as abi_encode  # noqa: E402
 from eth_account import Account  # noqa: E402
 from eth_utils import keccak  # noqa: E402
 from web3 import Web3  # noqa: E402
 
-from txkit import send_with_key  # noqa: E402 — keyset-backed sender with retries
+from txkit import send_with_key  # noqa: E402
+from evidence import build_tree, disclosure  # noqa: E402
 
 RPC_URL = os.environ.get("RPC_URL", "https://ethereum-sepolia-rpc.publicnode.com")
-PRICE_WEI = int(os.environ.get("X402_PRICE", "2_500_000"))  # 2.5 mUSDC
 PORT = int(os.environ.get("X402_PORT", "4021"))
 
 MANIFEST = json.loads((ROOT / "deploy" / "latest.json").read_text())
 TOKEN = Web3.to_checksum_address(MANIFEST["contracts"]["token"]["address"])
+EVIDENCE = (MANIFEST.get("contracts", {}).get("evidence") or {}).get("address")
+EVIDENCE = Web3.to_checksum_address(EVIDENCE) if EVIDENCE else None
 
 TRANSFER_TYPEHASH = keccak(text=(
     "TransferWithAuthorization(address from,address to,uint256 value,"
@@ -60,8 +69,41 @@ E3009_ABI = [{
     "name": "transferWithAuthorization", "outputs": [],
     "stateMutability": "nonpayable", "type": "function"},
 ]
+EVIDENCE_ABI = [
+    {"inputs": [{"name": "tripId", "type": "bytes32"}, {"name": "root", "type": "bytes32"},
+                {"name": "leafCount", "type": "uint256"}],
+     "name": "commit", "outputs": [], "stateMutability": "nonpayable", "type": "function"},
+    {"inputs": [{"name": "tripId", "type": "bytes32"}],
+     "name": "roots", "outputs": [{"name": "", "type": "bytes32"}],
+     "stateMutability": "view", "type": "function"},
+    {"inputs": [{"name": "tripId", "type": "bytes32"}, {"name": "proof", "type": "bytes32[]"},
+                {"name": "leaf", "type": "bytes32"}],
+     "name": "verifyReading", "outputs": [{"name": "", "type": "bool"}],
+     "stateMutability": "view", "type": "function"},
+]
 
-Account.enable_unaudited_hdwallet_features()
+# EIP-3009/X402Token custom error selectors → readable x402 errorReasons
+_ERROR_SELECTORS = {}
+for _name in ("AuthorizationAlreadyUsed()", "AuthorizationExpired()",
+              "AuthorizationNotYetValid()", "InvalidSignature()",
+              "CallerMustBePayee(address)", "CallerMustBeAuthorizer(address)"):
+    _ERROR_SELECTORS[keccak(text=_name)[:4].hex()] = _name.split("(")[0]
+
+
+def settle_error_name(e: object) -> str:
+    s = str(e)
+    for sel, name in _ERROR_SELECTORS.items():
+        if sel in s:
+            return name
+    return s[:120]
+
+
+PRICE_DOSSIER = 2_500_000  # 2.5 mUSDC
+PRICE_PROOF = 1_000_000    # 1.0 mUSDC
+
+# The demo trip the seller owns: same shape as the agents' scripted trip —
+# 3 sensors, one excursion. Committed as a Merkle ROOT; nothing is revealed.
+DEMO_TRIP = "0x" + keccak(text="trip-v08-demo-shanghai-lyon").hex()
 
 
 class Seller:
@@ -70,28 +112,61 @@ class Seller:
         self.chain_id = self.w3.eth.chain_id
         self.token = self.w3.eth.contract(address=TOKEN, abi=ERC20_ABI)
         self.token_name = self.token.functions.name().call()
-        self.version = "2"  # EIP3009 domain version (X402Token convention, mirrors USDC)
-        self.seller_addr = Web3.to_checksum_address(
-            json.loads((ROOT / "deploy" / "testnet-keys.json").read_text())
-            ["accounts"]["seller"]["address"])
-        self.settled = []  # (payer, amount, txhash, block)
+        self.version = "2"  # EIP-3009 domain version (X402Token, mirrors USDC)
+        keys = json.loads((ROOT / "deploy" / "testnet-keys.json").read_text())
+        self.seller_addr = Web3.to_checksum_address(keys["accounts"]["seller"]["address"])
+        self.sensors = [Web3.to_checksum_address(
+            keys["accounts"][f"sensor{i}"]["address"]) for i in (1, 2, 3)]
+        self.settled = []
+        self.tree = None
+        self.readings = None
+        if EVIDENCE:
+            self._prepare_trip()
 
+    def _prepare_trip(self):
+        """Build the reading set and commit the trip's Merkle root on-chain
+        (idempotent: skip if this trip is already committed)."""
+        base_t = int(time.time()) - 7200
+        self.readings = [
+            {"tripId": DEMO_TRIP, "sensor": self.sensors[0], "celsiusMilli": 4100,
+             "takenAt": base_t + 60, "tag": None},
+            {"tripId": DEMO_TRIP, "sensor": self.sensors[1], "celsiusMilli": 4300,
+             "takenAt": base_t + 1800, "tag": None},
+            {"tripId": DEMO_TRIP, "sensor": self.sensors[2], "celsiusMilli": 4200,
+             "takenAt": base_t + 3600, "tag": None},
+            {"tripId": DEMO_TRIP, "sensor": self.sensors[1], "celsiusMilli": 8300,
+             "takenAt": base_t + 5400, "tag": None},  # the excursion — committed, hidden
+        ]
+        self.tree = build_tree(self.readings)
+        ev = self.w3.eth.contract(address=EVIDENCE, abi=EVIDENCE_ABI)
+        already = ev.functions.roots(bytes.fromhex(DEMO_TRIP[2:])).call()
+        if int.from_bytes(bytes(already), "big") == 0:
+            tx = send_with_key(self.w3, lambda: ev.functions.commit(
+                bytes.fromhex(DEMO_TRIP[2:]),
+                bytes.fromhex(self.tree["root"][2:]),
+                self.tree["leafCount"]), self.seller_addr)
+            print(f"  [evidence] trip root committed: {self.tree['root'][:14]}… "
+                  f"tx {tx['transactionHash'].hex()[:14]}…")
+        else:
+            print(f"  [evidence] trip already committed: {self.tree['root'][:14]}…")
+
+    # ---------------- x402 machinery ----------------
     def domain_separator(self) -> bytes:
         return keccak(abi_encode(
             ["bytes32", "bytes32", "bytes32", "uint256", "address"],
             [DOMAIN_TYPEHASH, keccak(text=self.token_name),
              keccak(text=self.version), self.chain_id, TOKEN]))
 
-    def challenge(self, resource_url: str) -> dict:
+    def challenge(self, resource_url: str, price: int, description: str) -> dict:
         return {
             "x402Version": 1,
             "error": "X-PAYMENT header is required for this resource",
             "accepts": [{
                 "scheme": "exact",
                 "network": f"eip155:{self.chain_id}",
-                "maxAmountRequired": str(PRICE_WEI),
+                "maxAmountRequired": str(price),
                 "resource": resource_url,
-                "description": "Cold-chain dossier: live quorum verdict, excursion count, device attestations",
+                "description": description,
                 "mimeType": "application/json",
                 "payTo": self.seller_addr,
                 "asset": TOKEN,
@@ -100,7 +175,7 @@ class Seller:
             }],
         }
 
-    def verify_payment(self, payment_b64: str):
+    def verify_payment(self, payment_b64: str, price: int):
         """Return (auth, v, r, s) on a valid header; raise ValueError otherwise."""
         try:
             payment = json.loads(base64.b64decode(payment_b64))
@@ -108,7 +183,6 @@ class Seller:
             raise ValueError(f"unparseable X-PAYMENT: {e}")
         if payment.get("x402Version") != 1 or payment.get("scheme") != "exact":
             raise ValueError("unsupported x402 version/scheme")
-        accepts = self.challenge("")["accepts"][0]
         payload = payment.get("payload") or {}
         auth = payload.get("authorization") or {}
         for f in ("from", "to", "value", "validAfter", "validBefore", "nonce"):
@@ -119,13 +193,13 @@ class Seller:
         auth["value"] = int(auth["value"])
         auth["validAfter"] = int(auth["validAfter"])
         auth["validBefore"] = int(auth["validBefore"])
-        if payment.get("network") != accepts["network"]:
+        if payment.get("network") != f"eip155:{self.chain_id}":
             raise ValueError("network mismatch")
-        if auth["to"] != Web3.to_checksum_address(accepts["payTo"]):
+        if auth["to"] != self.seller_addr:
             raise ValueError("payment does not go to payTo")
-        if payment.get("asset") not in (None, accepts["asset"], TOKEN):
+        if payment.get("asset") not in (None, TOKEN):
             raise ValueError("asset mismatch")
-        if auth["value"] < PRICE_WEI:
+        if auth["value"] < price:
             raise ValueError("underpayment: value below maxAmountRequired")
         now = int(time.time())
         if now < auth["validAfter"]:
@@ -138,12 +212,11 @@ class Seller:
         sig = bytes.fromhex(sig_hex[2:])
         r, s, v = (int.from_bytes(sig[0:32], "big"),
                    int.from_bytes(sig[32:64], "big"), sig[64])
-        # EIP-712 recovery, done locally with eth_account
         digest = keccak(b"\x19\x01" + self.domain_separator() + keccak(abi_encode(
             ["bytes32", "address", "address", "uint256", "uint256", "uint256", "bytes32"],
             [TRANSFER_TYPEHASH, auth["from"], auth["to"], auth["value"],
              auth["validAfter"], auth["validBefore"], bytes.fromhex(auth["nonce"][2:])])))
-                # raw EIP-712 digest — recover_hash without the personal-message prefix
+        # raw EIP-712 digest — recover without the personal-message prefix
         signer = Account._recover_hash(digest, signature=("0x" + sig_hex[2:]))
         if signer.lower() != auth["from"].lower():
             raise ValueError(f"signature does not recover to payer ({signer})")
@@ -166,42 +239,62 @@ class Seller:
         return {"tx": txh, "block": int(rc["blockNumber"]),
                 "payer": auth["from"], "amount": auth["value"]}
 
+    # ---------------- paid resources ----------------
     def dossier(self) -> dict:
         return {
             "resource": "cold-chain-dossier",
-            "version": "v0.7.0",
+            "version": "v0.8.0",
             "paid_content": {
-                "shipment": MANIFEST.get("tokenKind", "mock") + "-rail",
                 "chain": self.chain_id,
                 "escrow": MANIFEST["contracts"]["escrow"]["address"],
                 "agent_escrow": MANIFEST["contracts"]["agentEscrow"]["address"],
+                "evidence_registry": EVIDENCE,
+                "committed_trip": DEMO_TRIP,
+                "committed_readings": self.tree["leafCount"] if self.tree else 0,
                 "verdict_basis": "2-of-3 P-256 device quorum (ATECC608B digest scheme)",
-                "excursions_recorded": "see deploy/agents-transcript-testnet.json",
-                "note": "This dossier is the demo's paid x402 resource; on a real lane "
-                        "it would carry the ML-DSA-signed evidence pack.",
+                "note": "Individual readings are NOT published — buy a "
+                        "/reading-proof disclosure to verify one on-chain.",
             },
             "seller": self.seller_addr,
-            "price": PRICE_WEI,
+            "price": PRICE_DOSSIER,
             "settlements_this_session": len(self.settled),
         }
 
+    def reading_proof(self, trip_hex: str, index: int) -> dict:
+        d = disclosure(self.tree, self.readings, index)
+        d["tripId"] = trip_hex
+        d["onChainResource"] = EVIDENCE
+        return {
+            "resource": "reading-proof",
+            "price": PRICE_PROOF,
+            "seller": self.seller_addr,
+            "disclosure": d,
+        }
 
-
-# EIP-3009/X402Token custom error selectors → human-readable x402 errorReasons
-# (keccak256("Name()")[:4]); web3 returns opaque tuples when the ABI lacks them
-_ERROR_SELECTORS = {}
-for _name in ("AuthorizationAlreadyUsed()", "AuthorizationExpired()",
-              "AuthorizationNotYetValid()", "InvalidSignature()",
-              "CallerMustBePayee(address)", "CallerMustBeAuthorizer(address)"):
-    _ERROR_SELECTORS[keccak(text=_name)[:4].hex()] = _name.split("(")[0]
-
-
-def settle_error_name(e: object) -> str:
-    s = str(e)
-    for sel, name in _ERROR_SELECTORS.items():
-        if sel in s:
-            return name
-    return s[:120]
+    def catalog(self, host: str) -> dict:
+        r = {
+            "x402Version": 1,
+            "resource": f"http://{host}/.well-known/x402",
+            "network": f"eip155:{self.chain_id}",
+            "asset": TOKEN,
+            "payTo": self.seller_addr,
+            "accepts": [
+                {"path": "/dossier", "price": str(PRICE_DOSSIER),
+                 "description": "Cold-chain dossier: quorum verdict, excursion count, "
+                                "device attestations (trip stays private)"},
+                {"path": "/verify", "price": "0",
+                 "description": "free: on-chain verifyReading for any disclosed proof"},
+            ],
+        }
+        if EVIDENCE and self.tree:
+            r["accepts"].insert(1, {
+                "path": "/reading-proof/<tripId>/<index>",
+                "price": str(PRICE_PROOF),
+                "description": "ONE reading from the committed trip, with its Merkle "
+                               "inclusion proof (verifiable on-chain by anyone)",
+                "committedTrips": [DEMO_TRIP],
+                "tripSize": self.tree["leafCount"]})
+        return r
 
 
 def make_handler(seller: Seller):
@@ -210,7 +303,7 @@ def make_handler(seller: Seller):
             pass
 
         def _send(self, code: int, body: dict, headers=None):
-            raw = json.dumps(body).encode()
+            raw = json.dumps(body, default=str).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(raw)))
@@ -219,34 +312,80 @@ def make_handler(seller: Seller):
             self.end_headers()
             self.wfile.write(raw)
 
-        def do_GET(self):  # noqa: N802
-            if self.path == "/health":
-                return self._send(200, {"ok": True, "token": TOKEN,
-                                        "seller": seller.seller_addr})
-            if self.path != "/dossier":
-                return self._send(404, {"error": "not found"})
+        def _402(self, path: str, price: int, desc: str, error: str | None = None):
+            ch = seller.challenge(f"http://{self.headers.get('Host')}{path}", price, desc)
+            if error:
+                ch["error"] = error
+            return self._send(402, ch)
+
+        def _paid_flow(self, path: str, price: int, desc: str, serve):
             payment = self.headers.get("X-PAYMENT")
             if not payment:
-                ch = seller.challenge(f"http://{self.headers.get('Host')}/dossier")
-                return self._send(402, ch)
+                return self._402(path, price, desc)
             try:
-                auth, v, r, s = seller.verify_payment(payment)
+                auth, v, r, s = seller.verify_payment(payment, price)
             except ValueError as e:
-                ch = seller.challenge(f"http://{self.headers.get('Host')}/dossier")
-                ch["error"] = f"invalid_exact_payload: {e}"
-                return self._send(402, ch)
+                return self._402(path, price, desc, f"invalid_exact_payload: {e}")
             try:
                 st = seller.settle(auth, v, r, s)
             except Exception as e:  # noqa: BLE001 — on-chain rejection (replay etc.)
-                ch = seller.challenge(f"http://{self.headers.get('Host')}/dossier")
-                ch["error"] = f"settlement_failed: {settle_error_name(e)}"
-                return self._send(402, ch)
+                return self._402(path, price, desc,
+                                 f"settlement_failed: {settle_error_name(e)}")
             seller.settled.append(st)
             resp = base64.b64encode(json.dumps({
-                "success": True, "network": f"eip155:{seller.chain_id}", "transaction": st["tx"],
-                "payer": st["payer"], "settlementAmount": str(st["amount"]),
+                "success": True, "network": f"eip155:{seller.chain_id}",
+                "transaction": st["tx"], "payer": st["payer"],
+                "settlementAmount": str(st["amount"]),
             }).encode()).decode()
-            return self._send(200, seller.dossier(), {"X-PAYMENT-RESPONSE": resp})
+            return self._send(200, serve(), {"X-PAYMENT-RESPONSE": resp})
+
+        def do_GET(self):  # noqa: N802
+            parsed = urllib.parse.urlparse(self.path)
+            path, query = parsed.path, urllib.parse.parse_qs(parsed.query)
+            if path == "/health":
+                return self._send(200, {"ok": True, "token": TOKEN,
+                                        "seller": seller.seller_addr,
+                                        "evidence": EVIDENCE,
+                                        "trip": DEMO_TRIP if seller.tree else None})
+            if path == "/.well-known/x402":
+                return self._send(200, seller.catalog(self.headers.get("Host", "")))
+            if path == "/dossier":
+                return self._paid_flow("/dossier", PRICE_DOSSIER,
+                                       "Cold-chain dossier: quorum verdict, excursion "
+                                       "count, device attestations", seller.dossier)
+            if path.startswith("/reading-proof/"):
+                if not seller.tree:
+                    return self._send(404, {"error": "no evidence registry configured"})
+                parts = path.strip("/").split("/")
+                if len(parts) != 3 or not parts[2].isdigit():
+                    return self._send(404, {"error": "usage: /reading-proof/<tripId>/<index>"})
+                trip_hex = "0x" + parts[1].lower().removeprefix("0x")
+                index = int(parts[2])
+                if trip_hex != DEMO_TRIP:
+                    return self._send(404, {"error": "unknown trip"})
+                if not 0 <= index < seller.tree["leafCount"]:
+                    return self._send(404, {"error": f"index out of range "
+                                                     f"(0..{seller.tree['leafCount'] - 1})"})
+                return self._paid_flow(path, PRICE_PROOF,
+                                       "One Merkle-disclosed trip reading with its "
+                                       "on-chain-verifiable inclusion proof",
+                                       lambda: seller.reading_proof(trip_hex, index))
+            if path == "/verify":
+                if not EVIDENCE:
+                    return self._send(404, {"error": "no evidence registry configured"})
+                try:
+                    trip = bytes.fromhex((query.get("trip", [""])[0]).removeprefix("0x"))
+                    leaf = bytes.fromhex((query.get("leaf", [""])[0]).removeprefix("0x"))
+                    proof = [bytes.fromhex(p.removeprefix("0x"))
+                             for p in query.get("proof", [])]
+                    ev = seller.w3.eth.contract(address=EVIDENCE, abi=EVIDENCE_ABI)
+                    ok = ev.functions.verifyReading(trip, proof, leaf).call()
+                    return self._send(200, {"onChainVerified": bool(ok),
+                                            "trip": "0x" + trip.hex(),
+                                            "leaf": "0x" + leaf.hex()})
+                except Exception as e:  # noqa: BLE001
+                    return self._send(400, {"error": str(e)[:160]})
+            return self._send(404, {"error": "not found — see /.well-known/x402"})
 
     return Handler
 
@@ -260,5 +399,5 @@ def serve() -> ThreadingHTTPServer:
 if __name__ == "__main__":
     s = Seller()
     print(f"x402 seller on :{PORT} — token {TOKEN} ({s.token_name} v{s.version}), "
-          f"seller {s.seller_addr}, price {PRICE_WEI} ({PRICE_WEI/1e6} mUSDC)")
+          f"seller {s.seller_addr}, evidence {EVIDENCE}, trip {DEMO_TRIP[:14]}…")
     ThreadingHTTPServer(("127.0.0.1", PORT), make_handler(s)).serve_forever()

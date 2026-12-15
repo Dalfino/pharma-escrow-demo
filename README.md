@@ -1,4 +1,4 @@
-# Pharma Cold-Chain Micro-Escrow — v0.7
+# Pharma Cold-Chain Micro-Escrow — v0.8
 
 A proof-of-concept for **IoT-triggered DeFi escrow**: temperature telemetry from a
 panel of pharmaceutical shipment sensors controls whether a stablecoin payment is
@@ -13,15 +13,15 @@ in banking.
 
 ![Demo](demo.gif)
 
-## What v0.7 adds (all shipped, all tested)
+## What v0.8 adds (all shipped, all measured)
 
 | Feature | What it is | Receipt |
 |---|---|---|
-| **x402-native rail** | `X402Token` implements the full EIP-3009 surface — an HTTP-402 seller settles a payment from ONE buyer signature, no allowance, no buyer gas. `x402/seller_api.py` serves the cold-chain dossier behind a 402 challenge; the demo replays the payment header and the burned nonce refuses it | 11 forge tests (forged/expired/replay/cancel/cross-authorizer) + end-to-end anvil smoke: challenge → settle → replay 402 |
-| **MCP server** | `mcp/server.py` — a stdio Model-Context-Protocol server with 7 read-only tools (manifest, addresses, transcripts, x402 status, mandate inspection, network facts). Zero signing keys by design: an LLM can audit the live escrow without being able to move money | `mcp/selftest.py` green incl. key-leak guard |
-| **Weird-token resistance** | `AgentEscrow` locks the balance DELTA — fee-on-transfer/rebasing tokens can never promise a payout the escrow does not hold; the reentrant-ERC20 mock forced a real CEI-order fix in `fund()` | 5 `WeirdTokens` tests |
-| **Volume stress** | 50-mandate interleaved settlement, single-buyer churn, 10-buyers×5-mandates race, pinned gas ceiling (<1.2M per open+fund+settle) | 4 `Stress` tests |
-| **Ecosystem position** | `docs/ECOSYSTEM.md` — papers (FIPS 204, Fireblocks 1.23M-gas ML-DSA benchmark), the agentic-payments standards war, RWA scale, full SWOT | written from a 2026-12 research sweep |
+| **Pay-per-proof privacy** | `EvidenceMerkle`: a trip is committed as ONE Merkle root (nothing revealed); individual readings are disclosed later with inclusion proofs **verifiable on-chain by any contract**. `x402/seller_api.py` v2 sells them: `/.well-known/x402` discovery catalog, `/dossier` at 2.5 mUSDC, `/reading-proof/<trip>/<idx>` at 1 mUSDC, free `/verify` for auditors. The demo buys the hidden excursion reading and the chain itself confirms the paid proof TRUE and a tampered leaf FALSE | 8 forge tests (forged-temperature, tampered-proof, cross-trip isolation, re-commit reverts, 512-run fuzz) + full anvil v2 flow |
+| **On-chain consumer seam** | `ExcursionInsuranceGate` pattern: an insurer contract pays only when a disclosed reading is *provably* a breach — no trust in the discloser, only in the committed root | `test_InsuranceGatePaysOnDisclosedExcursion` |
+| **Triaged Slither gate** | `scripts/audit.sh`: filters upstream-audited `lib/`, enforces a documented allowlist of 4 triaged findings, fails on any NEW medium/high. CI upgraded | gate PASS: 0 untriaged findings on repo contracts |
+| **Measured gas economics** | `docs/GAS.md`: verifyReading 3.7k gas, x402 settlement 32k, vs the Fireblocks ML-DSA-44 verifier at 1.23M (38 settlements / 332 proofs per one PQ check) — the P-256-liveness + ML-DSA-durable-pack split, measured not estimated | forge `--gas-report` (266 settlement calls, 1,437 proof verifies) |
+| **Ecosystem position (researched)** | x402 now has a foundation + Microsoft/Cloudflare SDKs — all monetizing APIs; nobody gates x402 on attested physical evidence, and selective disclosure exists only as academic papers. That gap is this repo's niche | `docs/ECOSYSTEM.md` |
 
 ## Live deployment (v0.6.0 — real Sepolia, chain 11155111)
 

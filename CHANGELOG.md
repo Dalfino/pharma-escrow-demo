@@ -3,6 +3,58 @@
 All notable changes to this project are documented in this file.
 Format follows [Keep a Changelog](https://keepachangelog.com/); versioning is SemVer.
 
+## [0.8.0] — 2026-12-15 — "pay-per-proof privacy" (live on Sepolia)
+
+(0.6.0–0.7.0 were internal iterations between the two Sepolia campaigns;
+their substance is folded into this entry — the second deployment superseded
+the first's contracts.)
+
+### Added
+- `EvidenceMerkle.sol` — pay-per-proof evidence registry: one Merkle root per
+  trip, committed **once, forever** (root-shopping impossible); double-hash
+  leaves; `verifyReading` gives **permissionless on-chain disclosure
+  verification** (~3.7k gas).
+- `X402Token` — EIP-3009 settlement token ("Demo xUSDC"), replacing
+  MockUSDC; payment via `transferWithAuthorization` (no allowances).
+- x402 v2 seller surface: `/.well-known/x402` discovery catalog,
+  multi-resource pricing (dossier 2.5 xUSDC, single reading-proof 1 xUSDC,
+  `/verify` free for auditors).
+- Deterministic trip evidence (ADR-004): trip ids + reading timestamps derive
+  from the trip id hash — wall-clock time forbidden in preimages.
+- `ExcursionInsuranceGate` test: consumer seam — an insurer contract pays
+  only on a *provably disclosed* breach.
+- Triaged Slither gate in CI (`scripts/audit.sh`): upstream `lib/` filtered,
+  documented allowlist, fails on any new medium/high.
+- Measured gas economics (`docs/GAS.md`); governance layer: SPEC,
+  THREAT-MODEL, ADRs, PRODUCTION-CHECKLIST, SECURITY, CONTRIBUTING, nightly
+  Sourcify-retry workflow, banner/logo.
+
+### Live receipts (Sepolia, chain 11155111)
+- 6 contracts deployed 2026-12-15 (addresses in README); total gas burn for
+  deploys + fundings + 29 agent transactions + purchases: **< 0.001 SepETH**.
+- Agent suite: **15 mandates — 5 released / 7 refunded**, counters read back
+  via `eth_call`; 2 left open/funded.
+- First paid-proof purchase: buyer discovered `/.well-known/x402`, paid
+  2.5 xUSDC for the dossier
+  ([tx](https://sepolia.etherscan.io/tx/0x7abbd422adb8338763b6fbaaf2317f276c1dfd663742fdaf7f6b9328c2c307ea)),
+  1 xUSDC for reading #3's disclosure — the hidden +8.3 °C excursion
+  ([tx](https://sepolia.etherscan.io/tx/0x26eda3058dcb4d6d09361ac689d85a975b66a54eabf5aaf0fbc2851ee1d61eca));
+  `verifyReading` TRUE for the paid proof, FALSE for a tampered leaf;
+  header replay refused `AuthorizationAlreadyUsed`.
+
+### Changed
+- Trip evidence is now deterministic by protocol rule, after the first live
+  paid proof FAILED on-chain (server restart rebuilt byte-different leaves
+  against the immutable root — the auditor experience, experienced firsthand).
+- README: maturity section + badges; deployment table carries the live v0.8
+  addresses.
+
+### Honest notes
+- Trip `0xd0d0a2e3…` committed pre-determinism rule is permanently
+  unprovable; kept as history. Canonical demo trip: `0x9c7c0e8d…`.
+- Sourcify/Blockscout verification still pending (upstream outage); keyless
+  fallbacks in-repo + nightly retry workflow.
+
 ## [0.5.0] — 2026-12-14
 
 The "agent trade" release: **`AgentEscrow`**, an AP2-style signed-mandate escrow for

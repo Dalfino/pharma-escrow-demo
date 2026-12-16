@@ -1,8 +1,15 @@
 ![proof-of-cold banner](docs/assets/banner.png)
 
+[![ci](https://github.com/Dalfino/proof-of-cold/actions/workflows/ci.yml/badge.svg)](https://github.com/Dalfino/proof-of-cold/actions/workflows/ci.yml)
+[![nightly](https://github.com/Dalfino/proof-of-cold/actions/workflows/nightly.yml/badge.svg)](https://github.com/Dalfino/proof-of-cold/actions/workflows/nightly.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![tests](https://img.shields.io/badge/foundry-9%20suites%20%2F%2095%20tests%20%2B%20invariants-2ea44f)
+![solidity](https://img.shields.io/badge/solidity-%5E0.8.26-363636)
+![live](https://img.shields.io/badge/Sepolia-live%20%26%20verified-brightgreen)
+
 # Pharma Cold-Chain Micro-Escrow — v0.8
 
-A proof-of-concept for **IoT-triggered DeFi escrow**: temperature telemetry from a
+A **reference implementation** of an **IoT-triggered escrow protocol**: temperature telemetry from a
 panel of pharmaceutical shipment sensors controls whether a stablecoin payment is
 released or refunded — with a **2-of-3 quorum verdict**, **P-256 device attestation**
 (the ATECC608B digest scheme, verified on-chain), and an **ML-DSA-signed (FIPS 204,
@@ -14,6 +21,24 @@ transition from **IoT & Data Engineering** into **Real-World Asset (RWA) Tokeniz
 in banking.
 
 ![Demo](demo.gif)
+
+## Project maturity
+
+This repo is a **reference implementation on Sepolia testnet** — engineering
+discipline of a production system (CI, static-analysis gate, invariant
+suite, live receipts), but **not audited, not multisig-governed, and not
+cleared for real funds**. The path from here to mainnet is mapped item by
+item in [docs/PRODUCTION-CHECKLIST.md](docs/PRODUCTION-CHECKLIST.md).
+
+| Document | What it is |
+|---|---|
+| [docs/SPEC.md](docs/SPEC.md) | Normative protocol spec: actors, mandate state machine, x402 surface, verification semantics |
+| [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) | Assets, adversaries, trust assumptions, mitigations, known limitations |
+| [docs/adr/](docs/adr/) | Architecture decision records (P-256 quorum, EIP-3009 rail, pay-per-proof, determinism, x402 v2, PQ roadmap) |
+| [SECURITY.md](SECURITY.md) | Reporting policy and honest security posture |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Ground rules: claims carry receipts, new behavior = new test |
+| [docs/GAS.md](docs/GAS.md) | Measured gas economics incl. the post-quantum amortization math |
+| [CHANGELOG.md](CHANGELOG.md) | Release history, Keep-a-Changelog format |
 
 ## What v0.8 adds (all shipped, all measured)
 

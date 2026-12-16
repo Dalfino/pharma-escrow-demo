@@ -1,0 +1,39 @@
+name: nightly
+
+# Scheduled maintenance that must never block a push.
+# No secrets: both jobs are keyless (public RPC + Sourcify v2 API).
+
+on:
+  schedule:
+    - cron: "17 3 * * *" # daily 03:17 UTC — off the hour to avoid cron storms
+  workflow_dispatch:
+
+jobs:
+  sourcify-retry:
+    # Sourcify's solc fetcher has had a server-side outage since our first
+    # submission attempt; this retries keyless verification daily until it
+    # recovers. Off-chain — never blocks CI or releases.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install deps
+        run: pip install requests
+
+      - name: Keyless Sourcify verification retry
+        continue-on-error: true # outage = try again tomorrow; artifact keeps the log
+        run: python scripts/verify_sourcify.py
+
+      - name: Keep the attempt log
+        uses: actions/upload-artifact@v4
+        with:
+          name: sourcify-retry-log
+          path: |
+            /tmp/sourcify*.log
+            deploy/*.json
+          if-no-files-found: ignore
+          retention-days: 14

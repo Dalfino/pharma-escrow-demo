@@ -37,7 +37,7 @@ def ctor_args(name: str) -> str:
     if name == "certificate":
         from eth_abi import encode
         return "0x" + encode(["string"], [c["certificate"].get("baseURI",
-            "https://pharma-escrow-demo.example/cert/")]).hex()
+            "https://proof-of-cold.example/cert/")]).hex()
     if name == "token":
         from eth_abi import encode
         return "0x" + encode(["string", "string", "uint8"],

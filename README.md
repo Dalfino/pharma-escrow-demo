@@ -1,4 +1,4 @@
-![pharma-escrow-demo banner](docs/assets/banner.png)
+![proof-of-cold banner](docs/assets/banner.png)
 
 # Pharma Cold-Chain Micro-Escrow — v0.8
 

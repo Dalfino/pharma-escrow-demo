@@ -208,7 +208,7 @@ async function main() {
   const tokenContract = await hre.ethers.getContractAt("MockUSDC", tokenAddress);
 
   // ---- certificate + escrow ----
-  const CERT_BASE_URI = process.env.CERT_BASE_URI || "https://pharma-escrow-demo.example/cert/";
+  const CERT_BASE_URI = process.env.CERT_BASE_URI || "https://proof-of-cold.example/cert/";
   if (CERT_BASE_URI.includes(".example")) {
     console.log("NOTE: certificate metadata base URI is a placeholder — set CERT_BASE_URI for a live chain");
   }

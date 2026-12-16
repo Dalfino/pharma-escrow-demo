@@ -1,5 +1,5 @@
 {
-  "name": "pharma-escrow-demo",
+  "name": "proof-of-cold",
   "version": "0.8.0",
   "description": "Cold-chain pharma micro-escrow: USDC-settled, evidence-hashed, fuzz-proven IoT escrow, plus AP2-style signed-mandate agent-to-agent trade",
   "main": "index.js",

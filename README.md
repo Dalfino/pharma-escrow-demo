@@ -1,3 +1,5 @@
+![pharma-escrow-demo banner](docs/assets/banner.png)
+
 # Pharma Cold-Chain Micro-Escrow — v0.8
 
 A proof-of-concept for **IoT-triggered DeFi escrow**: temperature telemetry from a
@@ -23,31 +25,40 @@ in banking.
 | **Measured gas economics** | `docs/GAS.md`: verifyReading 3.7k gas, x402 settlement 32k, vs the Fireblocks ML-DSA-44 verifier at 1.23M (38 settlements / 332 proofs per one PQ check) — the P-256-liveness + ML-DSA-durable-pack split, measured not estimated | forge `--gas-report` (266 settlement calls, 1,437 proof verifies) |
 | **Ecosystem position (researched)** | x402 now has a foundation + Microsoft/Cloudflare SDKs — all monetizing APIs; nobody gates x402 on attested physical evidence, and selective disclosure exists only as academic papers. That gap is this repo's niche | `docs/ECOSYSTEM.md` |
 
-## Live deployment (v0.6.0 — real Sepolia, chain 11155111)
+## Live deployment (v0.8.0 — real Sepolia, chain 11155111)
 
-Deployed 2026-12-14 by a throwaway burner (`0xf5389523FEd0EE9A87634E82E3576729ea5cd0d9`),
-funded with 0.05 test ETH from a no-login faucet. Total gas burned for the whole
-run — 5 contract deploys, 5 account fundings, 44+ agent transactions on real
-12-second blocks: **< 0.0001 SepETH**.
+Deployed 2026-12-15 by a throwaway burner (`0xf5389523FEd0EE9A87634E82E3576729ea5cd0d9`),
+funded with 0.05 test ETH from a no-login faucet. Total gas burned across the
+whole live campaign — 6 contract deploys, account fundings, two full agent
+suites (29 transactions), and the live x402 purchases on real 12-second blocks:
+**< 0.001 SepETH**.
 
 | Contract | Address |
 |---|---|
-| MockUSDC (mUSDC) | [`0xfcd7402ba5600d2e05961BC5B74E285808Ee9651`](https://sepolia.etherscan.io/address/0xfcd7402ba5600d2e05961BC5B74E285808Ee9651) |
-| ColdChainEscrow | [`0x23E1858Ac7Aba486b53fFcEb1de0956d49af8b89`](https://sepolia.etherscan.io/address/0x23E1858Ac7Aba486b53fFcEb1de0956d49af8b89) |
-| ComplianceCertificate | [`0xa58e99A227Ae989f524915aEC4FE21dd40a2F5eC`](https://sepolia.etherscan.io/address/0xa58e99A227Ae989f524915aEC4FE21dd40a2F5eC) |
-| AgentEscrow | [`0x336a48d2194Eba3F6d3058764617b9D82Bb81212`](https://sepolia.etherscan.io/address/0x336a48d2194Eba3F6d3058764617b9D82Bb81212) |
-| ColdChainTripVerifier | [`0x30c4794a579bc11CFB5Db755bfDC031297332501`](https://sepolia.etherscan.io/address/0x30c4794a579bc11CFB5Db755bfDC031297332501) |
+| X402Token "Demo xUSDC" (EIP-3009) | [`0x231aC59b2bd3a85Af88E1F148964CBE162e8bCd0`](https://sepolia.etherscan.io/address/0x231aC59b2bd3a85Af88E1F148964CBE162e8bCd0) |
+| ComplianceCertificate | [`0x7BA840ef89147b3EA200b7a79B429a7eD5Dd6478`](https://sepolia.etherscan.io/address/0x7BA840ef89147b3EA200b7a79B429a7eD5Dd6478) |
+| ColdChainEscrow | [`0xaAcB8a08E9fdc41154a8FEA3cfd942e4B3d27aed`](https://sepolia.etherscan.io/address/0xaAcB8a08E9fdc41154a8FEA3cfd942e4B3d27aed) |
+| AgentEscrow (mandate rail) | [`0x5d7A05F30df687B627Fe17bE7deAc8e63F721823`](https://sepolia.etherscan.io/address/0x5d7A05F30df687B627Fe17bE7deAc8e63F721823) |
+| ColdChainTripVerifier | [`0xb11e9e619c2701dB6F79742235c46975c8d5d31c`](https://sepolia.etherscan.io/address/0xb11e9e619c2701dB6F79742235c46975c8d5d31c) |
+| **EvidenceMerkle (pay-per-proof registry, v0.8)** | [`0x3C2296b94a1731e970D24EfE3081Ff5CD450aD34`](https://sepolia.etherscan.io/address/0x3C2296b94a1731e970D24EfE3081Ff5CD450aD34) |
 
-The full two-agent trade suite ran against these live contracts: **7 mandates —
-4 released, 3 refunded, 0 held**; token balances conserved exactly
-(seller 2450 mUSDC = 1450 from releases + the 1000 trip pool; buyer 7550;
-total supply 10000). The one scenario that diverged from the local simulation is
-the most valuable receipt of the day: in `silent-buyer`, the seller's timeout
-claim **raced the delivery's review-window reset** and reverted — correct
-contract behavior the local chain (instant blocks) never exposed. The window was
-left to expire for real, and the seller's claim released the 400 mUSDC at
-[tx 0x6f9a2c3a…c0046](https://sepolia.etherscan.io/tx/0x6f9a2c3ac6ea7d78123b80c2799a70793eb7ab78d74ef12c4a5fdad3453c0046)
-(block 12335770) — "no deadlock, funds never stuck" proven on a real network.
+**Live receipts (v0.8 suite):** 15 mandates — **5 released, 7 refunded** (both
+counters read back from the chain via `eth_call`; 2 still open/funded). Six of
+seven scenarios green with per-step block numbers; the `silent-buyer` receipt
+flag is the known public-RPC wait-window artifact — its claim **settled** (the
+counters prove it), matching the v0.6 race finding.
+
+**Live pay-per-proof purchase (the v0.8 headline):** the buyer agent discovered
+`/.well-known/x402`, paid **2.5 xUSDC** for the dossier
+([tx 0x7abbd422…](https://sepolia.etherscan.io/tx/0x7abbd422adb8338763b6fbaaf2317f276c1dfd663742fdaf7f6b9328c2c307ea)),
+paid **1 xUSDC** for the Merkle disclosure of reading #3 — the hidden +8.3 °C
+excursion ([tx 0x26eda305…](https://sepolia.etherscan.io/tx/0x26eda3058dcb4d6d09361ac689d85a975b66a54eabf5aaf0fbc2851ee1d61eca)) —
+and `EvidenceMerkle.verifyReading` returned **TRUE on-chain** for the paid
+proof and **FALSE** for a tampered leaf. A replayed payment header was refused
+with `AuthorizationAlreadyUsed`. Trip `0xd0d0a2e3…` is kept as honest history:
+it was committed with wall-clock reading timestamps before determinism became a
+protocol rule, so its root can never be re-proved — the canonical demo trip is
+`0x9c7c0e8d…`.
 
 **Verification status (honest):** sources were submitted keylessly to Sourcify
 (v2 API, standard-JSON input, creation-tx linked) — but Sourcify's solc fetcher
